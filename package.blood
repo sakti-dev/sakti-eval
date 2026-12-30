@@ -6,7 +6,7 @@ Package {
         Dep {
             name: "eval_trace"
             source: .Git {
-                url: "file:///home/eekrain/CODE/sakti-blood-rewrite"
+                url: "https://github.com/sakti-dev/sakti-ade.git"
                 rev: "1a05da1fe08bb1a62fe18a6bdd4d954cb94eb2e3"
                 path: "packages/eval-trace"
             }
@@ -14,7 +14,7 @@ Package {
         Dep {
             name: "sakti_eval_sdk"
             source: .Git {
-                url: "file:///home/eekrain/CODE/sakti-blood-rewrite"
+                url: "https://github.com/sakti-dev/sakti-ade.git"
                 rev: "1a05da1fe08bb1a62fe18a6bdd4d954cb94eb2e3"
                 path: "packages/sakti-eval-sdk"
             }

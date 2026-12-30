@@ -14,4 +14,3 @@ Pure-Blood, zero-FFI evaluation suites and benchmark adapters built on
 ## Environment
 
 - `SAKTI_RUN_BIN` — path to the headless `sakti-run` binary built from `host_blood.run_cli.main` (default: `sakti-run`).
-- `BLOOD_PKG_ALLOW_LOCAL=1` — required only while `package.blood` pins `file://` URLs; remove once switched to `https://`.
