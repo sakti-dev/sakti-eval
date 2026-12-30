@@ -7,7 +7,7 @@ Pure-Blood, zero-FFI evaluation suites and benchmark adapters built on
 
 - `src/adapters/sakti_host.blood` — subprocess `EvalAgentRunner` and `Judge` calling `sakti-run`.
 - `src/graders/dag.blood` — `CustomGrader` delegating Specify DAG checks to `sakti-run validate-dag`.
-- `src/suites/` — `toolkit_api`, `skill_routing`, and `specify_dag_modes`.
+- `src/suites/` — numbered by phase (`1_specify/`, `2_toolkit/`, `3_skills/`), each with a `README.md`.
 - `src/cli/main.blood` — `sakti-eval` CLI (`run`, `replay`, `diff`, `inspect`).
 - `harbor/sakti_agent.py` — hybrid Harbor / Terminal-Bench adapter: keeps `sakti-run` and web-login provider CLIs (`vibe` | `pi` | `codex`) strictly on the host, syncs the workspace snapshot, and forwards `bash` calls into the container over a localhost bearer-token bridge.
 

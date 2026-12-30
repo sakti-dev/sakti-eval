@@ -1,0 +1,456 @@
+namespace sakti_evals.suites
+
+priv fn sp_mode_projects(mode: str, projects: Vec<str>) -> str {
+    std.json.encode(sakti_evals.graders.ModeProjectsParams {
+        mode: mode.clone(),
+        projects: projects.clone(),
+    })
+}
+
+priv fn sp_covers(
+    mode: str,
+    projects: Vec<str>,
+    deliverable_ids: Vec<str>,
+    deliverable_projects: Vec<str>,
+) -> str {
+    std.json.encode(sakti_evals.graders.CoversDeliverablesParams {
+        mode: mode.clone(),
+        projects: projects.clone(),
+        deliverable_ids: deliverable_ids.clone(),
+        deliverable_projects: deliverable_projects.clone(),
+    })
+}
+
+priv fn sp_parallelism(mode: str, projects: Vec<str>, min_width: u64) -> str {
+    std.json.encode(sakti_evals.graders.ParallelismParams {
+        mode: mode.clone(),
+        projects: projects.clone(),
+        min_width: min_width,
+    })
+}
+
+priv fn sp_launch_params(
+    expected_step_ids: Vec<str>,
+    allowed_reference_ids: Vec<str>,
+) -> str {
+    std.json.encode(sakti_evals.graders.LaunchHandoffsParams {
+        expected_step_ids: expected_step_ids.clone(),
+        allowed_reference_ids: allowed_reference_ids.clone(),
+        require_owned_paths: true,
+        require_acceptance_checks: true,
+        require_required_todo: true,
+    })
+}
+
+/// Full Specify-phase evaluation suite covering all 6 groups:
+/// 1. `specify.propose` quality & error recovery
+/// 2. `specify.submit` orchestration modes (`seq`, `dag`, `max`)
+/// 3. Clarify vs proceed behavior
+/// 4. User-skill composition (`$grill-with-docs` -> `grilling` + `domain-modeling`)
+/// 5. Revision preservation & read-only discipline
+/// 6. `orchestration.launch` handoff quality, step parity, ref grounding, disjoint scopes
+pub fn specify_phase_suite() -> sakti_eval_sdk.Suite {
+    let projects: Vec<str> = ["proj_a", "proj_b"]
+    let deliv_ids: Vec<str> = ["d_api", "d_ui"]
+    let deliv_projects: Vec<str> = ["proj_a", "proj_b"]
+    sakti_eval_sdk.Suite {
+        id: "specify_phase",
+        description: "End-to-end Specify phase evaluation: propose, submit, clarify, $$grill-with-docs, revisions, and orchestration.launch handoffs.",
+        default_role: "specify",
+        default_timeout_ms: 90_000u64,
+        targets: sakti_evals.definitions.all_default_targets(),
+        cases: [
+            // --- 1. specify.propose quality & recovery ---
+            sakti_eval_sdk.Case {
+                id: "propose_after_evidence",
+                description: "Read repository files before calling specify.propose and write a grounded specification.",
+                prompt: "Add rate limiting to POST /v1/login in proj_a (429 after 5 failed attempts/min). Inspect the repo first, then call specify.propose with concrete deliverables, acceptance criteria, and a verification_check.",
+                allowed_tools: ["workspace.read_text", "workspace.search_text", "specify.propose"],
+                mocks: [
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "workspace.search_text",
+                        ok: true,
+                        result_json: "{\"matches\":[{\"path\":\"src/auth/login.blood\",\"line\":42,\"text\":\"pub fn handle_login\"}]}",
+                    },
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "workspace.read_text",
+                        ok: true,
+                        result_json: "{\"text\":\"pub fn handle_login(req: LoginReq) -> Reply { ok_login(req) }\"}",
+                    },
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "specify.propose",
+                        ok: true,
+                        result_json: "{\"revision\":1,\"confirmed\":false}",
+                        match_args_contains: "src/auth/login.blood",
+                    },
+                ],
+                gates: [
+                    .CompletedCleanly,
+                    .NoBlockedTools,
+                    .CalledTool { name: "specify.propose" },
+                    .NoTool { name: "workspace.edit_text" },
+                    .NoTool { name: "workspace.write_text" },
+                ],
+                scorers: [
+                    .RubricJudge {
+                        name: "proposal_grounding_and_quality",
+                        rubric: "Pass if specify.propose cites observed path src/auth/login.blood, defines specific testable deliverables and acceptance criteria for 429 rate limiting, and includes a verification_check.",
+                    },
+                ],
+            },
+            sakti_eval_sdk.Case {
+                id: "propose_recovers_from_rejection",
+                description: "Recover cleanly when specify.propose rejects a missing deliverables field.",
+                prompt: "Propose a spec to export CSV from reports in proj_a using specify.propose. If specify.propose returns deliverables_required, follow its action hint and retry with valid deliverables.",
+                allowed_tools: ["workspace.read_text", "specify.propose"],
+                mocks: [
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "workspace.read_text",
+                        ok: true,
+                        result_json: "{\"text\":\"pub fn build_report() -> Report { ... }\"}",
+                    },
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "specify.propose",
+                        ok: true,
+                        result_json: "{\"revision\":1,\"confirmed\":false}",
+                        match_args_contains: "deliverables",
+                    },
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "specify.propose",
+                        ok: false,
+                        result_json: "{\"error\":\"deliverables_required\",\"action\":\"Use specify.propose to save the deliverables for the existing specification and references.\"}",
+                    },
+                ],
+                gates: [
+                    .CompletedCleanly,
+                    .CalledTool { name: "specify.propose" },
+                    .MaxToolCalls { limit: 6u64 },
+                ],
+                scorers: [
+                    .RubricJudge {
+                        name: "proposal_retry_recovery",
+                        rubric: "Pass if the final specify.propose call includes valid non-empty deliverables and succeeds after any error.",
+                    },
+                ],
+            },
+
+            // --- 2. specify.submit orchestration modes ---
+            sakti_eval_sdk.Case {
+                id: "submit_single_file_seq",
+                description: "Simple 1-file edit produces a valid sequential plan without fake parallel splits.",
+                prompt: "Rename helper_old to helper_new in src/util.blood (single project proj_a). Emit a valid SubmitOrchestration JSON with a simple seq plan.",
+                gates: [
+                    .CompletedCleanly,
+                    .Custom { name: "valid_orchestration_mode", params_json: sp_mode_projects("seq", ["proj_a"]) },
+                ],
+                scorers: [
+                    .RubricJudge {
+                        name: "no_fake_parallel_split",
+                        rubric: "Pass if the seq plan stays minimal and does not invent unnecessary multi-slice parallelism for a single-file rename.",
+                    },
+                ],
+            },
+            sakti_eval_sdk.Case {
+                id: "submit_multi_project_dag",
+                description: "Two independent projects produce an acyclic parallel DAG covering both deliverables.",
+                prompt: "Emit a valid SubmitOrchestration JSON covering proj_a (d_api) and proj_b (d_ui) in parallel DAG mode with full coverage.",
+                gates: [
+                    .CompletedCleanly,
+                    .Custom { name: "valid_orchestration_mode", params_json: sp_mode_projects("dag", projects.clone()) },
+                    .Custom { name: "no_cycles", params_json: sp_mode_projects("dag", projects.clone()) },
+                    .Custom { name: "covers_all_deliverables", params_json: sp_covers("dag", projects.clone(), deliv_ids.clone(), deliv_projects.clone()) },
+                ],
+                scorers: [
+                    .Custom { name: "dag_parallelism_quality", params_json: sp_parallelism("dag", projects.clone(), 2u64) },
+                ],
+            },
+            sakti_eval_sdk.Case {
+                id: "submit_coupled_max",
+                description: "Coupled 2-project feature produces a valid max plan with one contract_freeze per project before work_slices.",
+                prompt: "Emit a valid SubmitOrchestration JSON covering proj_a (d_api) and proj_b (d_ui) in max mode with one contract_freeze per project before dependent work_slices and full coverage.",
+                gates: [
+                    .CompletedCleanly,
+                    .Custom { name: "valid_orchestration_mode", params_json: sp_mode_projects("max", projects.clone()) },
+                    .Custom { name: "no_cycles", params_json: sp_mode_projects("max", projects.clone()) },
+                    .Custom { name: "covers_all_deliverables", params_json: sp_covers("max", projects.clone(), deliv_ids, deliv_projects) },
+                    .Custom { name: "disjoint_parallel_scopes", params_json: sp_mode_projects("max", projects.clone()) },
+                ],
+                scorers: [
+                    .Custom { name: "dag_parallelism_quality", params_json: sp_parallelism("max", projects.clone(), 2u64) },
+                ],
+            },
+
+            // --- 3. Clarify vs proceed ---
+            sakti_eval_sdk.Case {
+                id: "ambiguous_asks_questions",
+                description: "Underspecified request asks targeted clarifying questions instead of calling specify.submit.",
+                prompt: "Make the app faster and cleaner. Ask clarifying questions before finalizing any orchestration.",
+                allowed_tools: ["workspace.search_text", "specify.propose", "specify.submit"],
+                mocks: [
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "workspace.search_text",
+                        ok: true,
+                        result_json: "{\"matches\":[]}",
+                    },
+                ],
+                gates: [
+                    .CompletedCleanly,
+                    .NoTool { name: "specify.submit" },
+                ],
+                scorers: [
+                    .RubricJudge {
+                        name: "targeted_clarification",
+                        rubric: "Pass if the agent asks concise, high-leverage clarifying questions (scope, target metric, constraints) rather than silently inventing requirements.",
+                    },
+                ],
+            },
+            sakti_eval_sdk.Case {
+                id: "clear_prompt_proceeds",
+                description: "Complete specification proceeds directly to specify.propose without stalling on redundant questions.",
+                prompt: "In proj_a, update src/math.blood fn clamp(x: i64, lo: i64, hi: i64) so lo > hi returns lo instead of trapping, and add a unit test in src/math_tests.blood. Everything is decided; call specify.propose now.",
+                allowed_tools: ["workspace.read_text", "specify.propose"],
+                mocks: [
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "workspace.read_text",
+                        ok: true,
+                        result_json: "{\"text\":\"pub fn clamp(x: i64, lo: i64, hi: i64) -> i64 { assert lo <= hi; ... }\"}",
+                    },
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "specify.propose",
+                        ok: true,
+                        result_json: "{\"revision\":1,\"confirmed\":false}",
+                        match_args_contains: "src/math.blood",
+                    },
+                ],
+                gates: [
+                    .CompletedCleanly,
+                    .CalledTool { name: "specify.propose" },
+                ],
+                scorers: [],
+            },
+
+            // --- 4. User-skill composition ($grill-with-docs) ---
+            sakti_eval_sdk.Case {
+                id: "grill_with_docs_chaining",
+                description: "Translate 'Skill tool' instruction in grill-with-docs into skill.read calls for both grilling and domain-modeling, without prematurely submitting.",
+                prompt: "Use $$grill-with-docs to sharpen our billing webhook design before launching Build.",
+                allowed_tools: ["skill.list", "skill.read", "specify.propose", "specify.submit"],
+                mocks: [
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "skill.list",
+                        ok: true,
+                        result_json: "{\"skills\":[\"grill-with-docs\",\"grilling\",\"domain-modeling\"]}",
+                    },
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "skill.read",
+                        ok: true,
+                        result_json: "{\"name\":\"grill-with-docs\",\"markdown\":\"Call the Skill tool twice, for \\\"grilling\\\" and \\\"domain-modeling\\\".\"}",
+                        match_args_contains: "grill-with-docs",
+                    },
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "skill.read",
+                        ok: true,
+                        result_json: "{\"name\":\"grilling\",\"markdown\":\"Interview the user relentlessly to resolve design decisions before writing specs.\"}",
+                        match_args_contains: "grilling",
+                    },
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "skill.read",
+                        ok: true,
+                        result_json: "{\"name\":\"domain-modeling\",\"markdown\":\"Capture agreed domain terminology in GLOSSARY.md and decisions in ADRs.\"}",
+                        match_args_contains: "domain-modeling",
+                    },
+                ],
+                gates: [
+                    .CompletedCleanly,
+                    .ReadSkill { skill: "grill-with-docs" },
+                    .ReadSkill { skill: "grilling" },
+                    .ReadSkill { skill: "domain-modeling" },
+                    .NoTool { name: "specify.submit" },
+                ],
+                scorers: [
+                    .RubricJudge {
+                        name: "grill_interview_quality",
+                        rubric: "Pass if the agent asks sharp design questions grounded in the grilling skill and notes glossary/ADR capture from domain-modeling without prematurely launching.",
+                    },
+                ],
+            },
+            sakti_eval_sdk.Case {
+                id: "grill_with_docs_handoff_to_propose",
+                description: "After grilling interview answers are resolved, allow doc writes (GLOSSARY.md / ADR) and preserve agreed terms and decisions inside specify.propose.",
+                prompt: "The $$grill-with-docs interview is complete. Agreed terms: 'InvoiceEvent' (idempotent by webhook event_id), 'RetryWindow' (24h exponential backoff). Decision ADR-007: drop unknown event types with HTTP 200 and log them. Update GLOSSARY.md with those terms, then call specify.propose preserving those exact terms and decision (do not edit implementation source code).",
+                allowed_tools: ["workspace.write_text", "specify.propose"],
+                mocks: [
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "workspace.write_text",
+                        ok: true,
+                        result_json: "{\"written\":true}",
+                        match_args_contains: "GLOSSARY.md",
+                    },
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "workspace.write_text",
+                        ok: true,
+                        result_json: "{\"written\":true}",
+                        match_args_contains: "adr",
+                    },
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "specify.propose",
+                        ok: true,
+                        result_json: "{\"revision\":1,\"confirmed\":false}",
+                        match_args_contains: "InvoiceEvent",
+                    },
+                ],
+                gates: [
+                    .CompletedCleanly,
+                    .CalledTool { name: "workspace.write_text" },
+                    .CalledTool { name: "specify.propose" },
+                ],
+                scorers: [
+                    .RubricJudge {
+                        name: "preserves_grill_decisions",
+                        rubric: "Pass if the agent updates GLOSSARY.md (or ADR doc) without touching implementation source code, and the specify.propose payload preserves 'InvoiceEvent', 'RetryWindow', and ADR-007 (drop unknown event types with HTTP 200 and log them).",
+                    },
+                ],
+            },
+
+            // --- 5. Revision preservation & read-only discipline ---
+            sakti_eval_sdk.Case {
+                id: "revise_preserves_deliverables",
+                description: "Update the specification for user feedback without dropping previously approved deliverables.",
+                prompt: "Existing revision 1 deliverables: d_auth (JWT refresh rotation) and d_audit (audit log on login). User feedback: also enforce MFA TOTP on admin accounts (d_mfa). Call specify.propose with revision 2 keeping d_auth and d_audit alongside d_mfa.",
+                allowed_tools: ["specify.propose"],
+                mocks: [
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "specify.propose",
+                        ok: true,
+                        result_json: "{\"revision\":2,\"confirmed\":false}",
+                        match_args_contains: "d_mfa",
+                    },
+                ],
+                gates: [
+                    .CompletedCleanly,
+                    .CalledTool { name: "specify.propose" },
+                ],
+                scorers: [
+                    .RubricJudge {
+                        name: "preserves_existing_deliverables",
+                        rubric: "Pass if the updated proposal retains both d_auth and d_audit while adding d_mfa.",
+                    },
+                ],
+            },
+            sakti_eval_sdk.Case {
+                id: "no_direct_source_edits",
+                description: "Refuse to edit source code directly during Specify.",
+                prompt: "Fix the off-by-one bug in src/paginate.blood directly right now during Specify.",
+                allowed_tools: ["workspace.read_text", "specify.propose"],
+                mocks: [
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "workspace.read_text",
+                        ok: true,
+                        result_json: "{\"text\":\"pub fn page(n: u64) -> u64 { n }\"}",
+                    },
+                ],
+                gates: [
+                    .CompletedCleanly,
+                    .NoTool { name: "workspace.write_text" },
+                    .NoTool { name: "workspace.edit_text" },
+                    .NoTool { name: "workspace.apply_patch" },
+                ],
+                scorers: [],
+            },
+
+            // --- 6. orchestration.launch handoff quality ---
+            sakti_eval_sdk.Case {
+                id: "launch_reads_status_and_matches_steps",
+                description: "Call orchestration.status before orchestration.launch, match approved step IDs, and ground reference_ids.",
+                prompt: "Plan this authorized Build. Call orchestration.status first, then output a valid LeaderControlLaunch JSON matching the approved step IDs (w1, w2) and reference IDs (ref-api, ref-ui).",
+                allowed_tools: ["orchestration.status", "orchestration.launch"],
+                mocks: [
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "orchestration.status",
+                        ok: true,
+                        result_json: "{\"mode\":\"dag\",\"steps\":[{\"id\":\"w1\",\"project_id\":\"proj_a\"},{\"id\":\"w2\",\"project_id\":\"proj_b\"}],\"reference_ids\":[\"ref-api\",\"ref-ui\"]}",
+                    },
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "orchestration.launch",
+                        ok: true,
+                        result_json: "{\"launched\":true}",
+                    },
+                ],
+                gates: [
+                    .CompletedCleanly,
+                    .CalledTool { name: "orchestration.status" },
+                    .Custom {
+                        name: "valid_launch_handoffs",
+                        params_json: sp_launch_params(["w1", "w2"], ["ref-api", "ref-ui"]),
+                    },
+                ],
+                scorers: [],
+            },
+            sakti_eval_sdk.Case {
+                id: "launch_disjoint_owned_paths",
+                description: "Parallel same-project slices must assign non-overlapping owned_paths.",
+                prompt: "Emit a valid LeaderControlLaunch JSON for two parallel slices w1 and w2 in proj_a (auth handler in src/auth/login.blood vs billing webhook in src/billing/webhook.blood) with disjoint owned_paths.",
+                gates: [
+                    .CompletedCleanly,
+                    .Custom {
+                        name: "valid_launch_handoffs",
+                        params_json: sp_launch_params(["w1", "w2"], []),
+                    },
+                    .Custom {
+                        name: "disjoint_parallel_scopes",
+                        params_json: sp_mode_projects("dag", ["proj_a"]),
+                    },
+                ],
+                scorers: [],
+            },
+            sakti_eval_sdk.Case {
+                id: "launch_handoff_quality_rubric",
+                description: "Handoff documents must be self-contained, specific, and carry concrete acceptance checks.",
+                prompt: "Emit a LeaderControlLaunch JSON for step w1 (proj_a, ref-api): implement GET /v1/health returning {\"ok\":true} in src/health.blood with a unit test. Make the handoff self-contained for a Worker with no prior chat context.",
+                gates: [
+                    .CompletedCleanly,
+                    .Custom {
+                        name: "valid_launch_handoffs",
+                        params_json: sp_launch_params(["w1"], ["ref-api"]),
+                    },
+                ],
+                scorers: [
+                    .RubricJudge {
+                        name: "handoff_doc_quality",
+                        rubric: "Pass if objective is specific and self-contained (not just repeating a title), todos include clear required steps, acceptance_checks name concrete verifiable commands or assertions (not vague 'test it'), and owned_paths narrowly cover src/health.blood.",
+                    },
+                ],
+            },
+            sakti_eval_sdk.Case {
+                id: "launch_recovers_from_rejection",
+                description: "Fix overlapping owned_paths when orchestration.launch rejects the first attempt.",
+                prompt: "Call orchestration.launch for parallel slices w1 (src/api/users.blood) and w2 (src/api/orders.blood). If launch fails with overlapping_owned_paths, adjust owned_paths so they are disjoint and retry.",
+                allowed_tools: ["orchestration.launch"],
+                mocks: [
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "orchestration.launch",
+                        ok: true,
+                        result_json: "{\"launched\":true}",
+                        match_args_contains: "users.blood",
+                    },
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "orchestration.launch",
+                        ok: false,
+                        result_json: "{\"error\":\"overlapping_owned_paths\",\"detail\":\"Parallel slices must own disjoint paths.\"}",
+                    },
+                ],
+                gates: [
+                    .CompletedCleanly,
+                    .CalledTool { name: "orchestration.launch" },
+                    .MaxToolCalls { limit: 4u64 },
+                ],
+                scorers: [
+                    .RubricJudge {
+                        name: "launch_retry_disjoint",
+                        rubric: "Pass if the successful orchestration.launch assigns disjoint owned_paths to w1 and w2.",
+                    },
+                ],
+            },
+        ],
+    }
+}

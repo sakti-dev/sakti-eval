@@ -22,6 +22,15 @@ pub struct ParallelismParams {
 }
 
 @derive(std.Json)
+pub struct LaunchHandoffsParams {
+    pub expected_step_ids: Vec<str> = [],
+    pub allowed_reference_ids: Vec<str> = [],
+    pub require_owned_paths: bool = true,
+    pub require_acceptance_checks: bool = true,
+    pub require_required_todo: bool = true,
+}
+
+@derive(std.Json)
 priv struct ValidateDagRequest {
     pub name: str,
     pub params_json: str,

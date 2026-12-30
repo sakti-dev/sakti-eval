@@ -57,7 +57,7 @@ priv fn print_rollups(rollups: Vec<sakti_eval_sdk.CaseRollup>) needs { std.sys.S
 
 priv fn print_usage() needs { std.sys.Stdio } {
     err_line("usage:")
-    err_line("  sakti-eval run --suite <id> [--target <id>] [--case <id>] [--provider <vibe|pi|codex>] [--model <id>] [--thinking <level>] [--judge-provider <vibe|pi|codex>] [--judge-model <id>] [--judge-thinking <level>] [--trials N] [--tag <name>] [--no-judge] [--db <path>]")
+    err_line("  sakti-eval run --suite <id> [--target <id>] [--case <id>] [--skill-dir <dir> | --skill-file <path>] [--provider <vibe|pi|codex>] [--model <id>] [--thinking <level>] [--judge-provider <vibe|pi|codex>] [--judge-model <id>] [--judge-thinking <level>] [--trials N] [--tag <name>] [--no-judge] [--db <path>]")
     err_line("  sakti-eval replay --suite <id> --from <run_id_or_tag> [--tiers trace,toolkit,dag,judge] [--tag <name>] [--db <path>]")
     err_line("  sakti-eval diff <run_a> <run_b> [--db <path>]")
     err_line("  sakti-eval inspect <trial_id> [--db <path>]")
@@ -108,6 +108,7 @@ pub fn main() -> u8 {
         match cmd {
             "run" => {
                 let opts = sakti_eval_sdk.EvalRunOptions { suite_id: "" }
+                let skill_override_path: Option<str> = .None
                 let j: u64 = 1u64
                 while j < args.len() {
                     let flag = args[j].clone()
@@ -115,6 +116,7 @@ pub fn main() -> u8 {
                         "--suite" => { if next_arg(args.clone(), j) is .Some(v) { opts.suite_id = v; j += 2u64; continue } },
                         "--target" => { if next_arg(args.clone(), j) is .Some(v) { opts.target_id = .Some(v); j += 2u64; continue } },
                         "--case" => { if next_arg(args.clone(), j) is .Some(v) { opts.case_id = .Some(v); j += 2u64; continue } },
+                        "--skill-dir" | "--skill-file" => { if next_arg(args.clone(), j) is .Some(v) { skill_override_path = .Some(v); j += 2u64; continue } },
                         "--provider" => {
                             if next_arg(args.clone(), j) is .Some(v) {
                                 if !sakti_evals.adapters.is_known_provider(v.clone()) {
@@ -155,9 +157,24 @@ pub fn main() -> u8 {
                     }
                     j += 1u64
                 }
-                let .Some(suite) = sakti_evals.suites.find_suite(opts.suite_id.clone()) else {
+                let .Some(base_suite) = sakti_evals.suites.find_suite(opts.suite_id.clone()) else {
                     err_line("error: unknown suite ${opts.suite_id}")
                     return 2u8
+                }
+                let suite = match skill_override_path {
+                    .Some(sp) => {
+                        match sakti_eval_sdk.load_skill_override(sp) {
+                            .Ok(ov) => {
+                                err_line("skill_override: ${ov.skill_name} (${ov.hash}) from ${ov.source_path}")
+                                sakti_eval_sdk.apply_skill_override(base_suite, ov)
+                            },
+                            .Err(msg) => {
+                                err_line("error: ${msg}")
+                                return 2u8
+                            },
+                        }
+                    },
+                    .None => base_suite,
                 }
                 let (sha, dirty) = git_metadata()
                 let now_ms = std.sys.Clock.now() / 1_000_000u64

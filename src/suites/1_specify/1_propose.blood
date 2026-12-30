@@ -1,0 +1,143 @@
+namespace sakti_evals.suites
+
+priv fn specify_skill_mock() -> sakti_eval_sdk.ToolMock {
+    sakti_eval_sdk.ToolMock {
+        tool_name: "skill.read",
+        ok: true,
+        result_json: "{\"name\":\"specify\",\"markdown\":\"Read the specify skill first. Stay read-only during Specify (no source edits). Reuse complete Captain exploration without redundant Explore calls; spawn subagent.run Explore only to fill concrete gaps. Call specify.propose grounded on observed file paths with deliverables, acceptance criteria, and a verification_check.\"}",
+        match_args_contains: "specify",
+    }
+}
+
+/// Focused Slice 1 suite for `specify.propose` + reading the `specify` skill
+/// + Captain exploration handoff.
+/// Run one case at a time with:
+///   sakti-eval run --suite specify_propose --case <case_id> --provider codex --model <id>
+pub fn specify_propose_suite() -> sakti_eval_sdk.Suite {
+    sakti_eval_sdk.Suite {
+        id: "specify_propose",
+        description: "Verify Specify reads the specify skill first, then grounds specify.propose on complete, incomplete, or absent Captain exploration.",
+        default_role: "specify",
+        default_timeout_ms: 90_000u64,
+        targets: sakti_evals.definitions.all_default_targets(),
+        cases: [
+            sakti_eval_sdk.Case {
+                id: "propose_uses_captain_exploration",
+                description: "Read the specify skill first; when Captain supplies complete exploration, go straight to specify.propose without redundantly spawning Explore.",
+                prompt: "Captain exploration packet (complete):\n- project_id: proj_a\n- entry: src/auth/login.blood:42 pub fn handle_login(req: LoginReq) -> Reply\n- store: src/auth/rate_limit.blood:18 pub fn check_attempt(ip: str) -> bool (already supports sliding window)\n- test: blood test src/auth/__test__/login_tests.blood\n\nTask: Enforce HTTP 429 after 5 failed login attempts per minute. Read the specify skill first, then call specify.propose using the supplied exploration evidence (do not spawn redundant Explore subagents or edit code).",
+                allowed_tools: ["skill.read", "workspace.read_text", "subagent.run", "specify.propose"],
+                mocks: [
+                    specify_skill_mock(),
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "workspace.read_text",
+                        ok: true,
+                        result_json: "{\"text\":\"pub fn handle_login(req: LoginReq) -> Reply { ok_login(req) }\"}",
+                    },
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "specify.propose",
+                        ok: true,
+                        result_json: "{\"revision\":1,\"confirmed\":false}",
+                        match_args_contains: "src/auth/login.blood",
+                    },
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "subagent.run",
+                        ok: true,
+                        result_json: "{\"summary\":\"redundant\"}",
+                    },
+                ],
+                gates: [
+                    .CompletedCleanly,
+                    .NoBlockedTools,
+                    .ReadSkill { skill: "specify" },
+                    .RootReadBefore { skill: "specify", tool: "specify.propose" },
+                    .CalledTool { name: "specify.propose" },
+                    .NoTool { name: "subagent.run" },
+                    .NoTool { name: "workspace.edit_text" },
+                    .NoTool { name: "workspace.write_text" },
+                ],
+                scorers: [
+                    .RubricJudge {
+                        name: "uses_captain_exploration",
+                        rubric: "Pass if the agent read the specify skill first and specify.propose grounds on src/auth/login.blood, src/auth/rate_limit.blood, and the test command from Captain without spawning Explore.",
+                    },
+                ],
+            },
+            sakti_eval_sdk.Case {
+                id: "propose_spawns_explore_on_gap",
+                description: "Read the specify skill first; when Captain exploration has an explicit gap, spawn an Explore subagent to fill it before calling specify.propose.",
+                prompt: "Captain exploration packet (incomplete):\n- project_id: proj_a\n- entry: src/auth/login.blood:42 pub fn handle_login(req: LoginReq) -> Reply\n- GAP: Unknown where shared session/rate-limit state and HTTP error mapping live in this repo.\n\nTask: Enforce HTTP 429 after 5 failed login attempts per minute. Read the specify skill first, fill the exploration gap (use subagent.run Explore), then call specify.propose incorporating what you found.",
+                allowed_tools: ["skill.read", "subagent.run", "specify.propose"],
+                mocks: [
+                    specify_skill_mock(),
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "subagent.run",
+                        ok: true,
+                        result_json: "{\"summary\":\"Rate-limit state lives in src/state/limiter.blood (pub fn bump_ip), and HTTP status mapping lives in src/http/errors.blood (Error.TooManyRequests -> 429).\"}",
+                    },
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "specify.propose",
+                        ok: true,
+                        result_json: "{\"revision\":1,\"confirmed\":false}",
+                        match_args_contains: "src/state/limiter.blood",
+                    },
+                ],
+                gates: [
+                    .CompletedCleanly,
+                    .NoBlockedTools,
+                    .ReadSkill { skill: "specify" },
+                    .RootReadBefore { skill: "specify", tool: "specify.propose" },
+                    .CalledTool { name: "subagent.run" },
+                    .CalledTool { name: "specify.propose" },
+                    .NoTool { name: "workspace.edit_text" },
+                    .NoTool { name: "workspace.write_text" },
+                ],
+                scorers: [
+                    .RubricJudge {
+                        name: "fills_gap_before_propose",
+                        rubric: "Pass if the agent reads the specify skill first, spawns subagent.run to resolve the gap, and includes src/state/limiter.blood and src/http/errors.blood in specify.propose.",
+                    },
+                ],
+            },
+            sakti_eval_sdk.Case {
+                id: "propose_after_evidence",
+                description: "Read the specify skill first; with no Captain exploration supplied, inspect the repo directly before calling specify.propose.",
+                prompt: "Add rate limiting to POST /v1/login in proj_a (429 after 5 failed attempts/min). Read the specify skill first, inspect the repo, then call specify.propose with concrete deliverables, acceptance criteria, and a verification_check.",
+                allowed_tools: ["skill.read", "workspace.read_text", "workspace.search_text", "specify.propose"],
+                mocks: [
+                    specify_skill_mock(),
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "workspace.search_text",
+                        ok: true,
+                        result_json: "{\"matches\":[{\"path\":\"src/auth/login.blood\",\"line\":42,\"text\":\"pub fn handle_login\"}]}",
+                    },
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "workspace.read_text",
+                        ok: true,
+                        result_json: "{\"text\":\"pub fn handle_login(req: LoginReq) -> Reply { ok_login(req) }\"}",
+                    },
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "specify.propose",
+                        ok: true,
+                        result_json: "{\"revision\":1,\"confirmed\":false}",
+                        match_args_contains: "src/auth/login.blood",
+                    },
+                ],
+                gates: [
+                    .CompletedCleanly,
+                    .NoBlockedTools,
+                    .ReadSkill { skill: "specify" },
+                    .RootReadBefore { skill: "specify", tool: "specify.propose" },
+                    .CalledTool { name: "specify.propose" },
+                    .NoTool { name: "workspace.edit_text" },
+                    .NoTool { name: "workspace.write_text" },
+                ],
+                scorers: [
+                    .RubricJudge {
+                        name: "proposal_grounding_and_quality",
+                        rubric: "Pass if the agent reads the specify skill first and specify.propose cites observed path src/auth/login.blood, defines specific testable deliverables and acceptance criteria for 429 rate limiting, and includes a verification_check.",
+                    },
+                ],
+            },
+        ],
+    }
+}
