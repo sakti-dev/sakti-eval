@@ -9,7 +9,7 @@ Pure-Blood, zero-FFI evaluation suites and benchmark adapters built on
 - `src/graders/dag.blood` — `CustomGrader` delegating Specify DAG checks to `sakti-run validate-dag`.
 - `src/suites/` — `toolkit_api`, `skill_routing`, and `specify_dag_modes`.
 - `src/cli/main.blood` — `sakti-eval` CLI (`run`, `replay`, `diff`, `inspect`).
-- `harbor/sakti_agent.py` — thin Harbor / Terminal-Bench agent wrapper calling `sakti-run` with any runtime (`vibe` | `pi` | `codex`) and mode (`single` | `seq` | `dag` | `max`).
+- `harbor/sakti_agent.py` — hybrid Harbor / Terminal-Bench adapter: keeps `sakti-run` and web-login provider CLIs (`vibe` | `pi` | `codex`) strictly on the host, syncs the workspace snapshot, and forwards `bash` calls into the container over a localhost bearer-token bridge.
 
 ## Harbor / Terminal-Bench
 
@@ -27,4 +27,4 @@ harbor run \
 ## Environment
 
 - `SAKTI_RUN_BIN` — path to the headless `sakti-run` binary built from `host_blood.run_cli.main` (default: `sakti-run`).
-- `SAKTI_BLOOD_CODEMODE_HELPER`, `SAKTI_BLOOD_MIGRATIONS_DIR`, `SAKTI_BLOOD_VIBE_BIN`, `SAKTI_PI_BIN`, `SAKTI_CODEX_BIN`, and provider API keys are forwarded into Harbor containers by `harbor/sakti_agent.py`.
+- Web-login / OAuth credentials for `codex`, `pi`, and `vibe` stay on the host and are never copied into task containers.
