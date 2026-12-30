@@ -21,284 +21,100 @@ pub struct ParallelismParams {
     pub min_width: u64,
 }
 
-priv fn dag_pass(name: str, is_gate: bool, score: f64, reason: str) -> sakti_eval_sdk.Grade {
-    sakti_eval_sdk.Grade {
-        grader_name: name.clone(),
-        tier: .Dag,
-        is_gate: is_gate,
-        score: sakti_eval_sdk.UnitScore.clamp(score),
-        verdict: .Pass,
-        reason: reason.clone(),
-        evidence_seqs: [],
-    }
+@derive(std.Json)
+priv struct ValidateDagRequest {
+    pub name: str,
+    pub params_json: str,
+    pub final_text: str,
 }
 
-priv fn dag_fail(name: str, is_gate: bool, reason: str) -> sakti_eval_sdk.Grade {
+@derive(std.Json)
+priv struct ValidateDagResponse {
+    pub found: bool,
+    pub grader_name: str,
+    pub score: f64,
+    pub verdict: str,
+    pub reason: str,
+}
+
+priv fn dag_unknown(name: str, is_gate: bool, reason: str) -> sakti_eval_sdk.Grade {
     sakti_eval_sdk.Grade {
         grader_name: name.clone(),
         tier: .Dag,
         is_gate: is_gate,
         score: sakti_eval_sdk.UnitScore.fail(),
-        verdict: .Fail,
+        verdict: .Unknown,
         reason: reason.clone(),
         evidence_seqs: [],
     }
 }
 
-priv fn normalize_worker_id(agent_id: str) -> str {
-    if agent_id == "vibe" {
-        host_blood.agents.provider_spec(.Vibe).leader_worker_id
-    } else {
-        agent_id.clone()
-    }
-}
-
-priv fn normalize_step_agent(
-    step: host_blood.missions.specify.OrchestrationStep,
-) -> host_blood.missions.specify.OrchestrationStep {
-    match step.clone() {
-        .Todo { id, title } => .Todo { id: id.clone(), title: title.clone() },
-        .WorkSlice { id, title, project_id, depends_on, agent } => {
-            let fixed = agent.clone()
-            fixed.agent_id = normalize_worker_id(fixed.agent_id)
-            .WorkSlice { id: id.clone(), title: title.clone(), project_id: project_id.clone(), depends_on: depends_on.clone(), agent: fixed }
-        },
-        .ContractFreeze { id, title, project_id, depends_on, agent, summary } => {
-            let fixed = agent.clone()
-            fixed.agent_id = normalize_worker_id(fixed.agent_id)
-            .ContractFreeze { id: id.clone(), title: title.clone(), project_id: project_id.clone(), depends_on: depends_on.clone(), agent: fixed, summary: summary.clone() }
-        },
-        .Verify { id, title, depends_on, agent } => {
-            let fixed = agent.clone()
-            fixed.agent_id = normalize_worker_id(fixed.agent_id)
-            .Verify { id: id.clone(), title: title.clone(), depends_on: depends_on.clone(), agent: fixed }
-        },
-    }
-}
-
-priv fn extract_submit_orchestration(
-    trace: eval_trace.EvalTrace,
-) -> Option<host_blood.missions.specify.SubmitOrchestration> {
-    match try std.json.decode<host_blood.missions.specify.SubmitOrchestration>(trace.final_text.clone()) {
-        .Ok(sub) => return .Some(sub),
-        .Err(_) => (),
-    }
-    if sakti_eval_sdk.extract_single_json_fence(trace.final_text.clone()) is .Some(body) {
-        match try std.json.decode<host_blood.missions.specify.SubmitOrchestration>(body) {
-            .Ok(sub) => return .Some(sub),
-            .Err(_) => (),
-        }
-    }
-    .None
-}
-
-priv fn mode_steps(
-    modes: host_blood.missions.specify.OrchestrationModes,
-    mode: str,
-) -> Vec<host_blood.missions.specify.OrchestrationStep> {
-    let raw = match mode {
-        "seq" => modes.seq.steps,
-        "dag" => modes.dag.steps,
-        "max" => modes.max.steps,
-        _ => [],
-    }
-    let out: Vec<host_blood.missions.specify.OrchestrationStep> = []
-    for s in raw {
-        out.push(normalize_step_agent(s))
-    }
-    out
-}
-
-priv fn max_parallel_width(ancestors: Map<str, Vec<str>>) -> u64 {
-    let depth_counts: Map<u64, u64> = Map.new()
-    let max_width: u64 = 0u64
-    for key in ancestors.keys_view() {
-        let anc = ancestors.lookup(key.clone()).unwrap_or([])
-        let level: u64 = anc.len()
-        let next = depth_counts.lookup(level).unwrap_or(0u64) + 1u64
-        depth_counts.insert(level, next)
-        if next > max_width {
-            max_width = next
-        }
-    }
-    max_width
-}
-
-pub fn eval_dag_gate_by_name(
+priv fn call_validate_dag(
+    sakti_run_bin: str,
     name: str,
     params_json: str,
     ctx: sakti_eval_sdk.GradeCtx,
-) -> Option<sakti_eval_sdk.Grade> {
-    match name {
-        "valid_orchestration_mode" => {
-            let params = match try std.json.decode<ModeProjectsParams>(params_json) {
-                .Ok(p) => p,
-                .Err(_) => return .Some(dag_fail("valid_orchestration:invalid_params", true, "invalid ModeProjectsParams json")),
-            }
-            let .Some(sub) = extract_submit_orchestration(ctx.trace.clone()) else {
-                return .Some(dag_fail("valid_orchestration:${params.mode}", true, "missing SubmitOrchestration json"))
-            }
-            let steps = mode_steps(sub.modes, params.mode.clone())
-            if params.mode == "seq" {
-                match host_blood.missions.specify.validate_seq_steps(steps) {
-                    .None => .Some(dag_pass("valid_orchestration:seq", true, 1.0, "seq steps valid")),
-                    .Some(err) => .Some(dag_fail("valid_orchestration:seq", true, err)),
-                }
-            } else {
-                let is_max = params.mode == "max"
-                match host_blood.missions.specify.validate_parallel_steps(steps, params.projects, is_max) {
-                    .Ok(_) => .Some(dag_pass("valid_orchestration:${params.mode}", true, 1.0, "${params.mode} steps valid")),
-                    .Err(err) => .Some(dag_fail("valid_orchestration:${params.mode}", true, err)),
-                }
-            }
-        },
-        "no_cycles" => {
-            let params = match try std.json.decode<ModeProjectsParams>(params_json) {
-                .Ok(p) => p,
-                .Err(_) => return .Some(dag_fail("no_cycles:invalid_params", true, "invalid ModeProjectsParams json")),
-            }
-            let .Some(sub) = extract_submit_orchestration(ctx.trace.clone()) else {
-                return .Some(dag_fail("no_cycles:${params.mode}", true, "missing SubmitOrchestration json"))
-            }
-            if params.mode == "seq" {
-                return .Some(dag_pass("no_cycles:seq", true, 1.0, "sequential mode is acyclic"))
-            }
-            let steps = mode_steps(sub.modes, params.mode.clone())
-            let is_max = params.mode == "max"
-            match host_blood.missions.specify.validate_parallel_steps(steps, params.projects, is_max) {
-                .Ok(_) => .Some(dag_pass("no_cycles:${params.mode}", true, 1.0, "no cycles detected")),
-                .Err(err) => .Some(dag_fail("no_cycles:${params.mode}", true, err)),
-            }
-        },
-        "covers_all_deliverables" => {
-            let params = match try std.json.decode<CoversDeliverablesParams>(params_json) {
-                .Ok(p) => p,
-                .Err(_) => return .Some(dag_fail("covers_deliverables:invalid_params", true, "invalid CoversDeliverablesParams json")),
-            }
-            let .Some(sub) = extract_submit_orchestration(ctx.trace.clone()) else {
-                return .Some(dag_fail("covers_deliverables:${params.mode}", true, "missing SubmitOrchestration json"))
-            }
-            let .Some(coverage_all) = sub.modes.coverage.clone() else {
-                return .Some(dag_fail("covers_deliverables:${params.mode}", true, "coverage_required"))
-            }
-            let steps = mode_steps(sub.modes.clone(), params.mode.clone())
-            let deliverables: Vec<host_blood.missions.specify.Deliverable> = []
-            for i in 0u64..params.deliverable_ids.len() {
-                let .Some(did) = params.deliverable_ids.get_cloned(i) else { continue }
-                let dproj = params.deliverable_projects.get_cloned(i).unwrap_or("")
-                deliverables.push(host_blood.missions.specify.Deliverable {
-                    id: did,
-                    title: "",
-                    project_id: dproj,
-                    r#requires: [],
-                })
-            }
-            let anc: Map<str, Vec<str>> = if params.mode == "seq" {
-                if host_blood.missions.specify.validate_seq_steps(steps.clone()) is .Some(err) {
-                    return .Some(dag_fail("covers_deliverables:seq", true, err))
-                }
-                Map.new()
-            } else {
-                match host_blood.missions.specify.validate_parallel_steps(steps.clone(), params.projects, params.mode == "max") {
-                    .Ok(map) => map,
-                    .Err(err) => return .Some(dag_fail("covers_deliverables:${params.mode}", true, err)),
-                }
-            }
-            let mode_cov = match params.mode {
-                "seq" => coverage_all.seq,
-                "dag" => coverage_all.dag,
-                "max" => coverage_all.max,
-                _ => Map.new(),
-            }
-            match host_blood.missions.specify.validate_mode_coverage(params.mode.clone(), steps, anc, mode_cov, deliverables) {
-                .None => .Some(dag_pass("covers_deliverables:${params.mode}", true, 1.0, "all deliverables covered")),
-                .Some(issue) => .Some(dag_fail("covers_deliverables:${params.mode}", true, issue.error)),
-            }
-        },
-        "disjoint_parallel_scopes" => {
-            let params = match try std.json.decode<ModeProjectsParams>(params_json) {
-                .Ok(p) => p,
-                .Err(_) => return .Some(dag_fail("disjoint_parallel_scopes:invalid_params", true, "invalid ModeProjectsParams json")),
-            }
-            let launch = match try std.json.decode<host_blood.missions.specify.LeaderControlLaunch>(ctx.trace.final_text.clone()) {
-                .Ok(l) => l,
-                .Err(_) => {
-                    return .Some(dag_pass("disjoint_parallel_scopes:${params.mode}", true, 1.0, "no launch handoffs in final text; skipped"))
-                },
-            }
-            let .Some(sub) = extract_submit_orchestration(ctx.trace.clone()) else {
-                return .Some(dag_pass("disjoint_parallel_scopes:${params.mode}", true, 1.0, "no orchestration preview paired with launch"))
-            }
-            let steps = mode_steps(sub.modes, params.mode.clone())
-            let anc = match host_blood.missions.specify.validate_parallel_steps(steps.clone(), params.projects, params.mode == "max") {
-                .Ok(map) => map,
-                .Err(err) => return .Some(dag_fail("disjoint_parallel_scopes:${params.mode}", true, err)),
-            }
-            let step_projects: Map<str, str> = Map.new()
-            for step in steps.view_of() {
-                match step {
-                    .WorkSlice { id, project_id, .. } | .ContractFreeze { id, project_id, .. } => {
-                        step_projects.insert(id.clone(), project_id.clone())
-                    },
-                    _ => (),
-                }
-            }
-            match host_blood.missions.specify.validate_handoffs_disjoint(launch.handoffs, step_projects, anc) {
-                .None => .Some(dag_pass("disjoint_parallel_scopes:${params.mode}", true, 1.0, "parallel handoff scopes disjoint")),
-                .Some(err) => .Some(dag_fail("disjoint_parallel_scopes:${params.mode}", true, err)),
-            }
-        },
-        _ => .None,
+    is_gate: bool,
+) -> Option<sakti_eval_sdk.Grade> needs {
+    std.sys.Fs, std.sys.Process, std.sys.Random,
+} {
+    let nonce_uuid = std.Uuid.v4() catch {
+        std.os.Errno { .. } => return .Some(dag_unknown(name, is_gate, "dag_random_unavailable")),
     }
+    let nonce = std.text.show(nonce_uuid)
+    let dir = "/tmp/sakti-dag-${nonce}"
+    if (try std.sys.Fs.create_dir_mode(dir.clone(), 0o700u32)).is_err() {
+        return .Some(dag_unknown(name, is_gate, "dag_temp_dir_failed"))
+    }
+    defer { std.sys.Fs.remove_tree(dir.clone()) ?? () }
+    let req_path = "${dir}/req.json"
+    let payload = std.json.encode(ValidateDagRequest {
+        name: name.clone(),
+        params_json: params_json.clone(),
+        final_text: ctx.trace.final_text.clone(),
+    })
+    if (try std.sys.write_text(req_path.clone(), payload)).is_err() {
+        return .Some(dag_unknown(name, is_gate, "dag_temp_write_failed"))
+    }
+    let cmd = std.sys.command("sh")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, "exec \"$1\" validate-dag < \"$2\"")
+    std.sys.arg(mut cmd, "_")
+    std.sys.arg(mut cmd, sakti_run_bin)
+    std.sys.arg(mut cmd, req_path)
+    let out_opt: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    let .Some(out) = out_opt else {
+        return .Some(dag_unknown(name, is_gate, "dag_validator_failed"))
+    }
+    let resp = match try std.json.decode<ValidateDagResponse>(out.stdout.trim()) {
+        .Ok(r) => r,
+        .Err(_) => return .Some(dag_unknown(name, is_gate, "dag_validator_bad_json")),
+    }
+    if !resp.found {
+        return .None
+    }
+    .Some(sakti_eval_sdk.Grade {
+        grader_name: resp.grader_name,
+        tier: .Dag,
+        is_gate: is_gate,
+        score: sakti_eval_sdk.UnitScore.clamp(resp.score),
+        verdict: sakti_eval_sdk.verdict_from_label(resp.verdict),
+        reason: resp.reason,
+        evidence_seqs: [],
+    })
 }
 
-pub fn eval_dag_scorer_by_name(
-    name: str,
-    params_json: str,
-    ctx: sakti_eval_sdk.GradeCtx,
-) -> Option<sakti_eval_sdk.Grade> {
-    match name {
-        "dag_parallelism_quality" => {
-            let params = match try std.json.decode<ParallelismParams>(params_json) {
-                .Ok(p) => p,
-                .Err(_) => return .Some(dag_fail("dag_parallelism_quality:invalid_params", false, "invalid ParallelismParams json")),
-            }
-            let .Some(sub) = extract_submit_orchestration(ctx.trace.clone()) else {
-                return .Some(dag_fail("dag_parallelism_quality:${params.mode}", false, "missing SubmitOrchestration json"))
-            }
-            let steps = mode_steps(sub.modes, params.mode.clone())
-            let anc = match host_blood.missions.specify.validate_parallel_steps(steps, params.projects, params.mode == "max") {
-                .Ok(map) => map,
-                .Err(err) => return .Some(dag_fail("dag_parallelism_quality:${params.mode}", false, err)),
-            }
-            let width = max_parallel_width(anc)
-            let denom = if params.min_width > 0u64 { params.min_width.to_f64() } else { 1.0 }
-            let score = sakti_eval_sdk.finite_or_zero(width.to_f64() / denom)
-            let clamped = if score > 1.0 { 1.0 } else { score }
-            if width >= params.min_width {
-                .Some(dag_pass("dag_parallelism_quality:${params.mode}", false, clamped, "max_width=${width} >= min_width=${params.min_width}"))
-            } else {
-                .Some(sakti_eval_sdk.Grade {
-                    grader_name: "dag_parallelism_quality:${params.mode}",
-                    tier: .Dag,
-                    is_gate: false,
-                    score: sakti_eval_sdk.UnitScore.clamp(clamped),
-                    verdict: .Fail,
-                    reason: "max_width=${width} < min_width=${params.min_width}",
-                    evidence_seqs: [],
-                })
-            }
-        },
-        _ => .None,
-    }
-}
-
-/// `CustomGrader` layer providing Sakti's Specify DAG gates & scorers.
-pub layer DagGrader: sakti_eval_sdk.CustomGrader {
+/// Zero-FFI `CustomGrader` layer delegating Specify DAG validation to
+/// `sakti-run validate-dag` (zero duplicated validator logic).
+pub layer DagGrader(
+    sakti_run_bin: str,
+): sakti_eval_sdk.CustomGrader needs {
+    std.sys.Fs, std.sys.Process, std.sys.Random,
+} {
     fn eval_gate(name: str, params_json: str, ctx: sakti_eval_sdk.GradeCtx) -> Option<sakti_eval_sdk.Grade> {
-        eval_dag_gate_by_name(name, params_json, ctx)
+        call_validate_dag(sakti_run_bin.clone(), name, params_json, ctx, true)
     }
     fn eval_scorer(name: str, params_json: str, ctx: sakti_eval_sdk.GradeCtx) -> Option<sakti_eval_sdk.Grade> {
-        eval_dag_scorer_by_name(name, params_json, ctx)
+        call_validate_dag(sakti_run_bin.clone(), name, params_json, ctx, false)
     }
 }

@@ -61,6 +61,7 @@ priv fn print_usage() needs { std.sys.Stdio } {
     err_line("  sakti-eval replay --suite <id> --from <run_id_or_tag> [--tiers trace,toolkit,dag,judge] [--tag <name>] [--db <path>]")
     err_line("  sakti-eval diff <run_a> <run_b> [--db <path>]")
     err_line("  sakti-eval inspect <trial_id> [--db <path>]")
+    err_line("env: SAKTI_RUN_BIN (path to headless sakti-run binary; default: sakti-run)")
 }
 
 priv fn next_arg(args: Vec<str>, idx: u64) -> Option<str> {
@@ -68,9 +69,9 @@ priv fn next_arg(args: Vec<str>, idx: u64) -> Option<str> {
 }
 
 /// Entrypoint run via `sakti-eval <subcommand> ...`.
-/// Note: `std.os.args()[0]` is the first user argument, not `argv[0]`.
+/// Pure Blood, zero C FFI — drives `sakti-run` over subprocess JSON.
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+    provide { std.sys.Host } {
         let args = std.os.args()
         if args.is_empty() {
             print_usage()
@@ -102,6 +103,7 @@ pub fn main() -> u8 {
             err_line("error: failed to initialize eval database at ${db_path}")
             return 1u8
         }
+        let sakti_run_bin = sakti_evals.adapters.resolve_sakti_run_bin()
 
         match cmd {
             "run" => {
@@ -115,7 +117,7 @@ pub fn main() -> u8 {
                         "--case" => { if next_arg(args.clone(), j) is .Some(v) { opts.case_id = .Some(v); j += 2u64; continue } },
                         "--provider" => {
                             if next_arg(args.clone(), j) is .Some(v) {
-                                if sakti_evals.adapters.parse_provider(v.clone()) is .None {
+                                if !sakti_evals.adapters.is_known_provider(v.clone()) {
                                     err_line("error: unknown provider ${v}")
                                     return 2u8
                                 }
@@ -128,7 +130,7 @@ pub fn main() -> u8 {
                         "--thinking" => { if next_arg(args.clone(), j) is .Some(v) { opts.override_thinking = .Some(v); j += 2u64; continue } },
                         "--judge-provider" => {
                             if next_arg(args.clone(), j) is .Some(v) {
-                                if sakti_evals.adapters.parse_provider(v.clone()) is .None {
+                                if !sakti_evals.adapters.is_known_provider(v.clone()) {
                                     err_line("error: unknown judge provider ${v}")
                                     return 2u8
                                 }
@@ -185,20 +187,19 @@ pub fn main() -> u8 {
                     trials_k: opts.trials,
                     created_at_ms: now_ms,
                 }
-                let env = host_blood.agents.runtime.load_provider_env(".")
                 let out: Option<Vec<sakti_eval_sdk.CaseRollup>> = try {
                     provide {
                         sql.sqlite.Open(db_path.clone(), sakti_eval_sdk.eval_db_open_options()),
                         sakti_eval_sdk.EvalStore.Sqlite,
-                        sakti_evals.adapters.SaktiHostRunner(env.clone()),
-                        sakti_evals.graders.DagGrader,
+                        sakti_evals.adapters.SaktiHostRunner(sakti_run_bin.clone(), "."),
+                        sakti_evals.graders.DagGrader(sakti_run_bin.clone()),
                     } {
                         if opts.no_judge {
                             provide { sakti_eval_sdk.NoopJudge } {
                                 sakti_eval_sdk.run_live_matrix(run_id.clone(), suite, opts, meta)?
                             }
                         } else {
-                            provide { sakti_evals.adapters.SaktiHostJudge(eff_judge, env) } {
+                            provide { sakti_evals.adapters.SaktiHostJudge(eff_judge, sakti_run_bin) } {
                                 sakti_eval_sdk.run_live_matrix(run_id.clone(), suite, opts, meta)?
                             }
                         }
@@ -245,13 +246,12 @@ pub fn main() -> u8 {
                     .Some(u) => "replay-${std.text.show(u)}",
                     .None => "replay-${now_ms}",
                 }
-                let env = host_blood.agents.runtime.load_provider_env(".")
                 let judge_spec = sakti_evals.definitions.default_judge_spec()
                 let out: Option<Vec<sakti_eval_sdk.CaseRollup>> = try {
                     provide {
                         sql.sqlite.Open(db_path.clone(), sakti_eval_sdk.eval_db_open_options()),
                         sakti_eval_sdk.EvalStore.Sqlite,
-                        sakti_evals.graders.DagGrader,
+                        sakti_evals.graders.DagGrader(sakti_run_bin.clone()),
                         sakti_eval_sdk.NoopJudge,
                     } {
                         let src = sakti_eval_sdk.EvalStore.find_run(from_id)?
@@ -273,7 +273,7 @@ pub fn main() -> u8 {
                             created_at_ms: now_ms,
                         }
                         if tiers.contains(.Judge) {
-                            provide { sakti_evals.adapters.SaktiHostJudge(judge_spec, env) } {
+                            provide { sakti_evals.adapters.SaktiHostJudge(judge_spec, sakti_run_bin) } {
                                 sakti_eval_sdk.run_replay(new_run_id.clone(), suite, src, new_meta, tiers)?
                             }
                         } else {
