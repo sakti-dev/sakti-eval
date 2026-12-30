@@ -4,10 +4,16 @@ Tests the Mission Leader during the Specify phase, from drafting proposals throu
 
 ## Files (in flow order)
 
-1. `1_propose.blood` (`--suite specify_propose`) — Slice 1 starter suite (3 cases, all gated on reading the `specify` skill before `specify.propose`):
-   - `propose_uses_captain_exploration`: reads `specify` skill; complete Captain packet → straight to `specify.propose`, no redundant `subagent.run`.
-   - `propose_spawns_explore_on_gap`: reads `specify` skill; incomplete Captain packet → spawns `subagent.run` Explore before `specify.propose`.
-   - `propose_after_evidence`: reads `specify` skill; no packet → inspects repo before `specify.propose`.
+1. `1_propose.blood` (`--suite specify_propose`) — Slice 1 starter suite grounded on real TypeScript fixture `fixtures/multi-swe-bench/vuejs__core-11694.json` (PR #11694 / issue #11696, all gated on reading the `specify` skill before `specify.propose`):
+   - `propose_uses_captain_exploration`: complete packet (`baseHandlers.ts`, `dep.ts`, `reactive.spec.ts`) → straight to `specify.propose`, no redundant `subagent.run`.
+   - `propose_spawns_explore_on_gap`: incomplete packet (only `baseHandlers.ts`) → spawns `subagent.run` Explore to find `dep.ts` before `specify.propose`.
+   - `propose_after_evidence`: no packet → searches/reads `packages/reactivity/` before `specify.propose`.
+
+To fetch the real `vuejs/core` checkout locally at its pinned base commit:
+
+```sh
+python3 scripts/fetch_fixture.py fixtures/multi-swe-bench/vuejs__core-11694.json
+```
 2. `2_dag_modes.blood` (`--suite specify_dag_modes`) — `seq`, `dag`, and `max` orchestration validation and parallel width.
 3. `3_phase_full.blood` (`--suite specify_phase`) — full 15-case suite adding clarify-vs-proceed, `$grill-with-docs` skill chaining, revision preservation, read-only discipline, and `orchestration.launch` handoff quality.
 

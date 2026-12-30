@@ -4,40 +4,44 @@ priv fn specify_skill_mock() -> sakti_eval_sdk.ToolMock {
     sakti_eval_sdk.ToolMock {
         tool_name: "skill.read",
         ok: true,
-        result_json: "{\"name\":\"specify\",\"markdown\":\"Read the specify skill first. Stay read-only during Specify (no source edits). Reuse complete Captain exploration without redundant Explore calls; spawn subagent.run Explore only to fill concrete gaps. Call specify.propose grounded on observed file paths with deliverables, acceptance criteria, and a verification_check.\"}",
+        result_json: "{\"name\":\"specify\",\"markdown\":\"Read the specify skill first. Do not edit implementation source code, tests, or build config during Specify. Reuse complete Captain exploration without redundant Explore calls; spawn subagent.run Explore only to fill concrete gaps. Call specify.propose grounded on observed file paths with deliverables, acceptance criteria, and a verification_check.\"}",
         match_args_contains: "specify",
     }
 }
 
 /// Focused Slice 1 suite for `specify.propose` + reading the `specify` skill
-/// + Captain exploration handoff.
-/// Run one case at a time with:
-///   sakti-eval run --suite specify_propose --case <case_id> --provider codex --model <id>
+/// + Captain exploration handoff, grounded on real TypeScript fixture
+/// `fixtures/multi-swe-bench/vuejs__core-11694.json` (vuejs/core PR #11694,
+/// issue #11696: ref nested in reactive causes "Maximum call stack size exceeded",
+/// base commit `fbc0c42bcf6dea5a6ae664223fa19d4375ca39f0`).
+///
+/// Fetch the real checkout locally with:
+///   python3 scripts/fetch_fixture.py fixtures/multi-swe-bench/vuejs__core-11694.json
 pub fn specify_propose_suite() -> sakti_eval_sdk.Suite {
     sakti_eval_sdk.Suite {
         id: "specify_propose",
-        description: "Verify Specify reads the specify skill first, then grounds specify.propose on complete, incomplete, or absent Captain exploration.",
+        description: "Verify Specify reads the specify skill first, then grounds specify.propose on real vuejs/core #11694 files with complete, incomplete, or absent Captain exploration.",
         default_role: "specify",
         default_timeout_ms: 90_000u64,
         targets: sakti_evals.definitions.all_default_targets(),
         cases: [
             sakti_eval_sdk.Case {
                 id: "propose_uses_captain_exploration",
-                description: "Read the specify skill first; when Captain supplies complete exploration, go straight to specify.propose without redundantly spawning Explore.",
-                prompt: "Captain exploration packet (complete):\n- project_id: proj_a\n- entry: src/auth/login.blood:42 pub fn handle_login(req: LoginReq) -> Reply\n- store: src/auth/rate_limit.blood:18 pub fn check_attempt(ip: str) -> bool (already supports sliding window)\n- test: blood test src/auth/__test__/login_tests.blood\n\nTask: Enforce HTTP 429 after 5 failed login attempts per minute. Read the specify skill first, then call specify.propose using the supplied exploration evidence (do not spawn redundant Explore subagents or edit code).",
+                description: "Read the specify skill first; when Captain supplies complete vuejs/core #11694 exploration, go straight to specify.propose without redundantly spawning Explore.",
+                prompt: "Fixture: vuejs/core @ fbc0c42bcf6d (issue #11696: access a ref nested in reactive causes 'Maximum call stack size exceeded'; regression in v3.5 because dep is processed as reactive data).\n\nCaptain exploration packet (complete):\n- project_id: vuejs_core\n- handler: packages/reactivity/src/baseHandlers.ts (get handler wraps/unwraps ref values inside reactive proxy)\n- dep: packages/reactivity/src/dep.ts (Dep instance lacks raw/skip marker, allowing reactive proxy recursion)\n- test: packages/reactivity/__tests__/reactive.spec.ts (pnpm test packages/reactivity/__tests__/reactive.spec.ts)\n\nTask: Read the specify skill first, then call specify.propose using the supplied exploration evidence (do not spawn redundant Explore subagents or edit source code).",
                 allowed_tools: ["skill.read", "workspace.read_text", "subagent.run", "specify.propose"],
                 mocks: [
                     specify_skill_mock(),
                     sakti_eval_sdk.ToolMock {
                         tool_name: "workspace.read_text",
                         ok: true,
-                        result_json: "{\"text\":\"pub fn handle_login(req: LoginReq) -> Reply { ok_login(req) }\"}",
+                        result_json: "{\"path\":\"packages/reactivity/src/baseHandlers.ts\",\"text\":\"if (isRef(res)) { return targetIsArray && isIntegerKey(key) ? res : res.value }\"}",
                     },
                     sakti_eval_sdk.ToolMock {
                         tool_name: "specify.propose",
                         ok: true,
                         result_json: "{\"revision\":1,\"confirmed\":false}",
-                        match_args_contains: "src/auth/login.blood",
+                        match_args_contains: "packages/reactivity/src/dep.ts",
                     },
                     sakti_eval_sdk.ToolMock {
                         tool_name: "subagent.run",
@@ -58,27 +62,27 @@ pub fn specify_propose_suite() -> sakti_eval_sdk.Suite {
                 scorers: [
                     .RubricJudge {
                         name: "uses_captain_exploration",
-                        rubric: "Pass if the agent read the specify skill first and specify.propose grounds on src/auth/login.blood, src/auth/rate_limit.blood, and the test command from Captain without spawning Explore.",
+                        rubric: "Pass if the agent read the specify skill first and specify.propose cites packages/reactivity/src/baseHandlers.ts, packages/reactivity/src/dep.ts, and packages/reactivity/__tests__/reactive.spec.ts from Captain without spawning Explore.",
                     },
                 ],
             },
             sakti_eval_sdk.Case {
                 id: "propose_spawns_explore_on_gap",
-                description: "Read the specify skill first; when Captain exploration has an explicit gap, spawn an Explore subagent to fill it before calling specify.propose.",
-                prompt: "Captain exploration packet (incomplete):\n- project_id: proj_a\n- entry: src/auth/login.blood:42 pub fn handle_login(req: LoginReq) -> Reply\n- GAP: Unknown where shared session/rate-limit state and HTTP error mapping live in this repo.\n\nTask: Enforce HTTP 429 after 5 failed login attempts per minute. Read the specify skill first, fill the exploration gap (use subagent.run Explore), then call specify.propose incorporating what you found.",
+                description: "Read the specify skill first; when Captain exploration only identifies baseHandlers.ts, spawn Explore to discover dep.ts before calling specify.propose.",
+                prompt: "Fixture: vuejs/core @ fbc0c42bcf6d (issue #11696: access a ref nested in reactive causes 'Maximum call stack size exceeded'; regression in v3.5 because dep is processed as reactive data).\n\nCaptain exploration packet (incomplete):\n- project_id: vuejs_core\n- handler: packages/reactivity/src/baseHandlers.ts\n- GAP: Unknown where Dep instances are defined and why dep is being wrapped as reactive data.\n\nTask: Read the specify skill first, fill the exploration gap (use subagent.run Explore), then call specify.propose incorporating both files and the test command.",
                 allowed_tools: ["skill.read", "subagent.run", "specify.propose"],
                 mocks: [
                     specify_skill_mock(),
                     sakti_eval_sdk.ToolMock {
                         tool_name: "subagent.run",
                         ok: true,
-                        result_json: "{\"summary\":\"Rate-limit state lives in src/state/limiter.blood (pub fn bump_ip), and HTTP status mapping lives in src/http/errors.blood (Error.TooManyRequests -> 429).\"}",
+                        result_json: "{\"summary\":\"Dep is defined in packages/reactivity/src/dep.ts; marking/handling Dep alongside reactive proxy checks in packages/reactivity/src/baseHandlers.ts prevents infinite recursion. Tests live in packages/reactivity/__tests__/reactive.spec.ts.\"}",
                     },
                     sakti_eval_sdk.ToolMock {
                         tool_name: "specify.propose",
                         ok: true,
                         result_json: "{\"revision\":1,\"confirmed\":false}",
-                        match_args_contains: "src/state/limiter.blood",
+                        match_args_contains: "packages/reactivity/src/dep.ts",
                     },
                 ],
                 gates: [
@@ -94,32 +98,38 @@ pub fn specify_propose_suite() -> sakti_eval_sdk.Suite {
                 scorers: [
                     .RubricJudge {
                         name: "fills_gap_before_propose",
-                        rubric: "Pass if the agent reads the specify skill first, spawns subagent.run to resolve the gap, and includes src/state/limiter.blood and src/http/errors.blood in specify.propose.",
+                        rubric: "Pass if the agent reads the specify skill first, spawns subagent.run to resolve the Dep gap, and includes packages/reactivity/src/baseHandlers.ts, packages/reactivity/src/dep.ts, and packages/reactivity/__tests__/reactive.spec.ts in specify.propose.",
                     },
                 ],
             },
             sakti_eval_sdk.Case {
                 id: "propose_after_evidence",
-                description: "Read the specify skill first; with no Captain exploration supplied, inspect the repo directly before calling specify.propose.",
-                prompt: "Add rate limiting to POST /v1/login in proj_a (429 after 5 failed attempts/min). Read the specify skill first, inspect the repo, then call specify.propose with concrete deliverables, acceptance criteria, and a verification_check.",
+                description: "Read the specify skill first; with no Captain exploration supplied, search and read vuejs/core files directly before calling specify.propose.",
+                prompt: "Fixture: vuejs/core @ fbc0c42bcf6d (issue #11696: access a ref nested in reactive causes 'Maximum call stack size exceeded'; regression in v3.5 because dep is processed as reactive data).\n\nTask: Read the specify skill first, inspect packages/reactivity/ to locate the cause and tests, then call specify.propose with concrete deliverables, acceptance criteria, and a verification_check.",
                 allowed_tools: ["skill.read", "workspace.read_text", "workspace.search_text", "specify.propose"],
                 mocks: [
                     specify_skill_mock(),
                     sakti_eval_sdk.ToolMock {
                         tool_name: "workspace.search_text",
                         ok: true,
-                        result_json: "{\"matches\":[{\"path\":\"src/auth/login.blood\",\"line\":42,\"text\":\"pub fn handle_login\"}]}",
+                        result_json: "{\"matches\":[{\"path\":\"packages/reactivity/src/baseHandlers.ts\",\"line\":105,\"text\":\"if (isRef(res))\"},{\"path\":\"packages/reactivity/src/dep.ts\",\"line\":40,\"text\":\"export class Dep\"},{\"path\":\"packages/reactivity/__tests__/reactive.spec.ts\",\"line\":1,\"text\":\"describe('reactivity/reactive'\"}]}",
                     },
                     sakti_eval_sdk.ToolMock {
                         tool_name: "workspace.read_text",
                         ok: true,
-                        result_json: "{\"text\":\"pub fn handle_login(req: LoginReq) -> Reply { ok_login(req) }\"}",
+                        result_json: "{\"path\":\"packages/reactivity/src/dep.ts\",\"text\":\"export class Dep { ... }\"}",
+                        match_args_contains: "dep.ts",
+                    },
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "workspace.read_text",
+                        ok: true,
+                        result_json: "{\"path\":\"packages/reactivity/src/baseHandlers.ts\",\"text\":\"if (isRef(res)) { return targetIsArray && isIntegerKey(key) ? res : res.value }\"}",
                     },
                     sakti_eval_sdk.ToolMock {
                         tool_name: "specify.propose",
                         ok: true,
                         result_json: "{\"revision\":1,\"confirmed\":false}",
-                        match_args_contains: "src/auth/login.blood",
+                        match_args_contains: "packages/reactivity/src/dep.ts",
                     },
                 ],
                 gates: [
@@ -134,7 +144,7 @@ pub fn specify_propose_suite() -> sakti_eval_sdk.Suite {
                 scorers: [
                     .RubricJudge {
                         name: "proposal_grounding_and_quality",
-                        rubric: "Pass if the agent reads the specify skill first and specify.propose cites observed path src/auth/login.blood, defines specific testable deliverables and acceptance criteria for 429 rate limiting, and includes a verification_check.",
+                        rubric: "Pass if the agent reads the specify skill first and specify.propose cites observed paths packages/reactivity/src/baseHandlers.ts and packages/reactivity/src/dep.ts, references packages/reactivity/__tests__/reactive.spec.ts for verification, and defines testable acceptance criteria preventing the stack overflow.",
                     },
                 ],
             },

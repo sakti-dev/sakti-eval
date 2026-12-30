@@ -1,0 +1,19 @@
+{
+  "id": "vuejs__core-11491",
+  "source": "ByteDance-Seed/Multi-SWE-bench (ts/vuejs__core_dataset.jsonl)",
+  "repo": "https://github.com/vuejs/core.git",
+  "pr_number": 11491,
+  "pr_title": "fix(ssr): ensure content is valid when rendering normal slot",
+  "base_commit": "79602f9ecd9559954f844774a90286305b13e056",
+  "issue_number": 11326,
+  "issue_title": "Hydration mismatch when using v-if=\"false\" in nested <slot> of external component",
+  "issue_body": "### Vue version\r\n\r\n3.4.27\r\n\r\n### Link to minimal reproduction\r\n\r\nhttps://stackblitz.com/edit/nuxt-starter-s8nc2r?file=app.vue\r\n\r\n### Steps to reproduce\r\n\r\nJust run the nuxt app, and you can see the warning in console.\r\n![image](https://github.com/vuejs/core/assets/18690631/a445590f-5483-48f6-81cf-ad1104f81436)\r\n\r\nIt seems that the ssr render output for code `<div v-if=\"false\">test</div>` is wrong, and the output is  `<div><!--[--><!--v-if--><!--]--></div>`, which contains more child nodes than client vdom(`<div><!--[--><!--]--></div>`).\r\n\r\nThis warning only occured when i use external component(ex. <el-button> of element-ui).  However, it is normal when i use a local component, even if the local compnent is same as the external one completely.\r\n\r\n### What is expected?\r\n\r\nFixing the warning of hydration mismatch, the ssr render output shouldn't include `<!--v-if-->`?\r\n\r\n### What is actually happening?\r\n\r\nHydration mismatch,  ssr render output `<div><!--[--><!--v-if--><!--]--></div>` \r\n\r\n### System Info\r\n\r\n_No response_\r\n\r\n### Any additional comments?\r\n\r\nMaybe this issue is similar to https://github.com/vuejs/core/issues/5834.",
+  "ground_truth_src_files": [
+    "packages/runtime-core/src/helpers/renderSlot.ts",
+    "packages/runtime-core/src/index.ts",
+    "packages/server-renderer/src/helpers/ssrRenderSlot.ts"
+  ],
+  "ground_truth_test_files": [
+    "packages/server-renderer/__tests__/ssrSlot.spec.ts"
+  ]
+}
