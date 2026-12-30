@@ -23,6 +23,7 @@ priv struct SubprocessRunRequest {
     pub tool_free: bool = false,
     pub isolate_cwd: bool = false,
     pub record_trace: bool = true,
+    pub live_reads: bool = false,
 }
 
 pub fn is_known_provider(raw: str) -> bool {
@@ -95,6 +96,7 @@ priv fn invoke_sakti_run(
 pub layer SaktiHostRunner(
     sakti_run_bin: str,
     cwd: str,
+    live_reads: bool,
 ): sakti_eval_sdk.EvalAgentRunner needs {
     std.sys.Fs, std.sys.Process, std.sys.Random,
 } {
@@ -119,6 +121,7 @@ pub layer SaktiHostRunner(
             tool_free: case_item.allowed_tools.is_empty(),
             isolate_cwd: false,
             record_trace: true,
+            live_reads: live_reads,
         }
         let trace = match invoke_sakti_run(sakti_run_bin.clone(), req) {
             .Ok(tr) => tr,

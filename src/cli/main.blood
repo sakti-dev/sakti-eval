@@ -57,7 +57,7 @@ priv fn print_rollups(rollups: Vec<sakti_eval_sdk.CaseRollup>) needs { std.sys.S
 
 priv fn print_usage() needs { std.sys.Stdio } {
     err_line("usage:")
-    err_line("  sakti-eval run --suite <id> [--target <id>] [--case <id>] [--skill-dir <dir> | --skill-file <path>] [--provider <vibe|pi|codex>] [--model <id>] [--thinking <level>] [--judge-provider <vibe|pi|codex>] [--judge-model <id>] [--judge-thinking <level>] [--trials N] [--tag <name>] [--no-judge] [--db <path>]")
+    err_line("  sakti-eval run --suite <id> [--target <id>] [--case <id>] [--skill-dir <dir> | --skill-file <path>] [--cwd <dir>] [--live-reads] [--provider <vibe|pi|codex>] [--model <id>] [--thinking <level>] [--judge-provider <vibe|pi|codex>] [--judge-model <id>] [--judge-thinking <level>] [--trials N] [--tag <name>] [--no-judge] [--db <path>]")
     err_line("  sakti-eval replay --suite <id> --from <run_id_or_tag> [--tiers trace,toolkit,dag,judge] [--tag <name>] [--db <path>]")
     err_line("  sakti-eval diff <run_a> <run_b> [--db <path>]")
     err_line("  sakti-eval inspect <trial_id> [--db <path>]")
@@ -109,6 +109,8 @@ pub fn main() -> u8 {
             "run" => {
                 let opts = sakti_eval_sdk.EvalRunOptions { suite_id: "" }
                 let skill_override_path: Option<str> = .None
+                let eval_cwd = "."
+                let live_reads = false
                 let j: u64 = 1u64
                 while j < args.len() {
                     let flag = args[j].clone()
@@ -117,6 +119,8 @@ pub fn main() -> u8 {
                         "--target" => { if next_arg(args.clone(), j) is .Some(v) { opts.target_id = .Some(v); j += 2u64; continue } },
                         "--case" => { if next_arg(args.clone(), j) is .Some(v) { opts.case_id = .Some(v); j += 2u64; continue } },
                         "--skill-dir" | "--skill-file" => { if next_arg(args.clone(), j) is .Some(v) { skill_override_path = .Some(v); j += 2u64; continue } },
+                        "--cwd" => { if next_arg(args.clone(), j) is .Some(v) { eval_cwd = v; j += 2u64; continue } },
+                        "--live-reads" => { live_reads = true },
                         "--provider" => {
                             if next_arg(args.clone(), j) is .Some(v) {
                                 if !sakti_evals.adapters.is_known_provider(v.clone()) {
@@ -208,7 +212,7 @@ pub fn main() -> u8 {
                     provide {
                         sql.sqlite.Open(db_path.clone(), sakti_eval_sdk.eval_db_open_options()),
                         sakti_eval_sdk.EvalStore.Sqlite,
-                        sakti_evals.adapters.SaktiHostRunner(sakti_run_bin.clone(), "."),
+                        sakti_evals.adapters.SaktiHostRunner(sakti_run_bin.clone(), eval_cwd, live_reads),
                         sakti_evals.graders.DagGrader(sakti_run_bin.clone()),
                     } {
                         if opts.no_judge {
