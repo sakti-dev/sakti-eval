@@ -1,0 +1,58 @@
+namespace sakti_evals.graders.tests
+
+priv fn synth_ctx(final_text: str) -> sakti_eval_sdk.GradeCtx {
+    let tr = eval_trace.empty_trace("vibe", "devstral-2")
+    tr.final_text = final_text.clone()
+    tr.duration_ms = 500u64
+    sakti_eval_sdk.GradeCtx {
+        case_id: "c1",
+        prompt: "p",
+        trace: tr,
+    }
+}
+
+test "dag graders validate orchestration modes, reject duplicate freezes, and measure parallel width" {
+    let valid_json = """
+        {"revision":1,"modes":{"seq":{"builder":{"agent_id":"vibe","options":{}},"steps":[{"kind":"todo","id":"s1","title":"Step 1"},{"kind":"verify","id":"v1","title":"Verify","depends_on":["s1"],"agent":{"agent_id":"vibe","options":{}}}]},"dag":{"steps":[{"kind":"work_slice","id":"w1","title":"API","project_id":"proj_a","depends_on":[],"agent":{"agent_id":"vibe","options":{}}},{"kind":"work_slice","id":"w2","title":"UI","project_id":"proj_b","depends_on":[],"agent":{"agent_id":"pi","options":{}}},{"kind":"verify","id":"v1","title":"Verify","depends_on":["w1","w2"],"agent":{"agent_id":"codex","options":{}}}]},"max":{"steps":[{"kind":"contract_freeze","id":"f1","title":"Freeze A","project_id":"proj_a","depends_on":[],"agent":{"agent_id":"vibe","options":{}},"summary":"API contract"},{"kind":"work_slice","id":"w1","title":"API","project_id":"proj_a","depends_on":["f1"],"agent":{"agent_id":"vibe","options":{}}},{"kind":"work_slice","id":"w2","title":"UI","project_id":"proj_b","depends_on":["f1"],"agent":{"agent_id":"pi","options":{}}},{"kind":"verify","id":"v1","title":"Verify","depends_on":["f1","w1","w2"],"agent":{"agent_id":"codex","options":{}}}]}}}
+        """
+    let ctx = synth_ctx(valid_json)
+    let dag_params = std.json.encode(sakti_evals.graders.ModeProjectsParams {
+        mode: "dag",
+        projects: ["proj_a", "proj_b"],
+    })
+    let max_params = std.json.encode(sakti_evals.graders.ModeProjectsParams {
+        mode: "max",
+        projects: ["proj_a", "proj_b"],
+    })
+    let width_params = std.json.encode(sakti_evals.graders.ParallelismParams {
+        mode: "dag",
+        projects: ["proj_a", "proj_b"],
+        min_width: 2u64,
+    })
+    let dag_ok = provide { sakti_evals.graders.DagGrader } {
+        sakti_eval_sdk.CustomGrader.eval_gate("valid_orchestration_mode", dag_params, ctx.clone())
+    }
+    assert dag_ok is .Some(sakti_eval_sdk.Grade { verdict: .Pass, .. })
+
+    let max_ok = provide { sakti_evals.graders.DagGrader } {
+        sakti_eval_sdk.CustomGrader.eval_gate("valid_orchestration_mode", max_params, ctx.clone())
+    }
+    assert max_ok is .Some(sakti_eval_sdk.Grade { verdict: .Pass, .. })
+
+    let width = provide { sakti_evals.graders.DagGrader } {
+        sakti_eval_sdk.CustomGrader.eval_scorer("dag_parallelism_quality", width_params, ctx)
+    }
+    assert width is .Some(sakti_eval_sdk.Grade { verdict: .Pass, .. })
+}
+
+test "resolve_targets handles CLI overrides on specify_dag_modes" {
+    let suite = sakti_evals.suites.specify_dag_modes_suite()
+    let adhoc = sakti_eval_sdk.resolve_targets(suite, sakti_eval_sdk.EvalRunOptions {
+        suite_id: "specify_dag_modes",
+        override_provider: .Some("codex"),
+        override_model: .Some("gpt-5-codex"),
+    })?
+    assert adhoc.len() == 1u64
+    assert adhoc[0u64].spec.provider == "codex"
+    assert adhoc[0u64].spec.model == .Some("gpt-5-codex")
+}

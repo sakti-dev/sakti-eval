@@ -1,0 +1,437 @@
+namespace sakti_evals.adapters
+
+pub fn parse_provider(raw: str) -> Option<host_blood.contracts.ProviderKind> {
+    host_blood.agents.provider_spec_by_id(raw).map { move s => s.kind }
+}
+
+pub fn parse_agent_role(raw: str) -> host_blood.agents.runtime.AgentRole {
+    match raw {
+        "plan" => .Plan,
+        "specify" => .Specify,
+        "verify" => .Verify,
+        "explore" => .Explore,
+        "onboarding" => .Onboarding,
+        "assessment" => .Assessment,
+        "judge" => .Judge,
+        _ => .Worker,
+    }
+}
+
+pub fn build_agent_builder(spec: sakti_eval_sdk.TargetSpec) -> host_blood.agents.runtime.AgentBuilder fails { sakti_eval_sdk.EvalError } {
+    let .Some(provider) = parse_provider(spec.provider.clone()) else {
+        fail .InvalidConfig { message: "unknown provider ${spec.provider}" }
+    }
+    let builder = host_blood.agents.runtime.AgentBuilder.new(parse_agent_role(spec.role))
+        .provider(provider)
+        .timeout_total_ms(spec.timeout_ms)
+    if spec.model.clone() is .Some(m) {
+        builder = builder.model(m)
+    }
+    if spec.thinking.clone() is .Some(t) {
+        builder = builder.thinking(t)
+    }
+    builder
+}
+
+/// Static tool-mock matching helper adapting `sakti_eval_sdk.resolve_tool_mock_reply`
+/// to `host_blood.toolkits.codemode.ToolReply`.
+pub fn resolve_tool_mock(
+    mocks: Vec<sakti_eval_sdk.ToolMock>,
+    tool_name: str,
+    args_json: str,
+) -> host_blood.toolkits.codemode.ToolReply {
+    let (ok, result_json) = sakti_eval_sdk.resolve_tool_mock_reply(mocks, tool_name, args_json)
+    host_blood.toolkits.codemode.ToolReply {
+        ok: ok,
+        result_json: result_json,
+    }
+}
+
+/// `ToolDispatcher` implementation so mocked toolkit evals execute inside real
+/// `ProcessRuntime.Observed` + `agents.Granted` Psychoscript Code Mode.
+pub layer StaticMockDispatcher(
+    mocks: Vec<sakti_eval_sdk.ToolMock>,
+): host_blood.toolkits.codemode.ToolDispatcher {
+    fn invoke(
+        _scope: host_blood.contracts.RunScope,
+        call: host_blood.toolkits.codemode.ToolCall,
+    ) -> host_blood.toolkits.codemode.ToolReply {
+        resolve_tool_mock(mocks.clone(), call.name, call.args_json)
+    }
+}
+
+/// Captures inner Code Mode `tool_search` (`api()`), `ToolCall`/`ToolReply`,
+/// `console_output`, and `error_line` events into a shared trace buffer.
+pub layer TraceCodeModeObserver(
+    sink: view std.sync.Shared<std.sync.Mutex<Vec<eval_trace.TraceEvent>>>,
+    started_ns: u64,
+): host_blood.agents.runtime.CodeModeObserver needs { std.sys.Clock } {
+    fn on_search(query: str, returned_tools: Vec<str>) {
+        let ts_ms = (std.sys.Clock.now() - started_ns) / 1_000_000u64
+        std.sync.Shared.with_mutex(sink) { mut events =>
+            let seq = events.len()
+            events.push(.CodeModeSearch {
+                seq: seq,
+                ts_ms: ts_ms,
+                span_id: "root",
+                parent_span_id: .None,
+                role: .Root,
+                query: query.clone(),
+                returned_tools: returned_tools.clone(),
+            })
+        }
+    }
+
+    fn on_tool_call(
+        tool_name: str,
+        args_json: str,
+        ok: bool,
+        error_kind: Option<str>,
+        result_preview: str,
+        duration_ms: u64,
+    ) {
+        let ts_ms = (std.sys.Clock.now() - started_ns) / 1_000_000u64
+        let status: eval_trace.ToolStatus = if ok {
+            .Ok
+        } else {
+            .Error { kind: error_kind.clone().unwrap_or("tool_error") }
+        }
+        std.sync.Shared.with_mutex(sink) { mut events =>
+            let seq = events.len()
+            events.push(.ToolCallEvent {
+                seq: seq,
+                ts_ms: ts_ms,
+                span_id: "root",
+                parent_span_id: .None,
+                role: .Root,
+                tool_name: tool_name.clone(),
+                call_id: "cm-${seq}",
+                source: .Codemode,
+                args_json: args_json.clone(),
+                args_hash: "",
+                status: status,
+                output_preview: result_preview.clone(),
+                duration_ms: duration_ms,
+            })
+        }
+    }
+
+    fn on_script_done(
+        script: str,
+        ok: bool,
+        error_kind: Option<str>,
+        error_line: Option<u64>,
+        console_preview: str,
+        duration_ms: u64,
+    ) {
+        let ts_ms = (std.sys.Clock.now() - started_ns) / 1_000_000u64
+        std.sync.Shared.with_mutex(sink) { mut events =>
+            let seq = events.len()
+            events.push(.CodeModeExec {
+                seq: seq,
+                ts_ms: ts_ms,
+                span_id: "root",
+                parent_span_id: .None,
+                role: .Root,
+                script: script.clone(),
+                ok: ok,
+                error_kind: error_kind.clone(),
+                error_line: error_line,
+                console_preview: console_preview.clone(),
+                duration_ms: duration_ms,
+            })
+        }
+    }
+}
+
+priv layer NeverCancelled: host_blood.toolkits.codemode.Cancellation {
+    fn requested(_scope: host_blood.contracts.RunScope) -> bool {
+        false
+    }
+}
+
+priv fn load_codemode_helper_bin() -> Option<str> needs { std.sys.Env } {
+    if std.sys.Env.var("SAKTI_BLOOD_CODEMODE_BIN") is .Some(p) && !p.trim().is_empty() {
+        return .Some(p)
+    }
+    if std.sys.Env.var("SAKTI_CODEMODE_HELPER") is .Some(p) && !p.trim().is_empty() {
+        return .Some(p)
+    }
+    .None
+}
+
+priv fn merge_codemode_events(
+    mut trace: eval_trace.EvalTrace,
+    observed: Vec<eval_trace.TraceEvent>,
+) {
+    let next_seq = trace.events.len()
+    for ev in observed.view_of() {
+        match ev.clone() {
+            .CodeModeSearch { ts_ms, span_id, parent_span_id, role, query, returned_tools, .. } => {
+                trace.events.push(.CodeModeSearch {
+                    seq: next_seq,
+                    ts_ms: ts_ms,
+                    span_id: span_id,
+                    parent_span_id: parent_span_id,
+                    role: role,
+                    query: query,
+                    returned_tools: returned_tools,
+                })
+                next_seq += 1u64
+            },
+            .ToolCallEvent { ts_ms, span_id, parent_span_id, role, tool_name, call_id, source, args_json, args_hash, status, output_preview, duration_ms, .. } => {
+                trace.events.push(.ToolCallEvent {
+                    seq: next_seq,
+                    ts_ms: ts_ms,
+                    span_id: span_id,
+                    parent_span_id: parent_span_id,
+                    role: role,
+                    tool_name: tool_name,
+                    call_id: call_id,
+                    source: source,
+                    args_json: args_json,
+                    args_hash: args_hash,
+                    status: status,
+                    output_preview: output_preview,
+                    duration_ms: duration_ms,
+                })
+                trace.total_tool_calls += 1u64
+                next_seq += 1u64
+            },
+            .CodeModeExec { ts_ms, span_id, parent_span_id, role, script, ok, error_kind, error_line, console_preview, duration_ms, .. } => {
+                trace.events.push(.CodeModeExec {
+                    seq: next_seq,
+                    ts_ms: ts_ms,
+                    span_id: span_id,
+                    parent_span_id: parent_span_id,
+                    role: role,
+                    script: script,
+                    ok: ok,
+                    error_kind: error_kind,
+                    error_line: error_line,
+                    console_preview: console_preview,
+                    duration_ms: duration_ms,
+                })
+                next_seq += 1u64
+            },
+            _ => (),
+        }
+    }
+}
+
+/// Live `EvalAgentRunner` backed by `host_blood.agents.runtime` and
+/// `ManagedProviders` (plus `ProcessRuntime.Observed` for Code Mode cases).
+pub layer SaktiHostRunner(
+    env: host_blood.agents.runtime.ProviderEnv,
+): sakti_eval_sdk.EvalAgentRunner needs {
+    std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Random,
+} {
+    fn run_trial(
+        run_id: str,
+        trial_index: u64,
+        target: sakti_eval_sdk.TargetSpec,
+        case_item: sakti_eval_sdk.Case,
+    ) -> sakti_eval_sdk.TrialExecution fails { sakti_eval_sdk.EvalError } {
+        let helper_bin = load_codemode_helper_bin()
+        let use_codemode = !case_item.allowed_tools.is_empty() && helper_bin is .Some(_)
+        let req_id = "${run_id}-${target.id}-${case_item.id}-${trial_index}"
+        let builder = build_agent_builder(target.clone())?
+            .prompt(case_item.prompt.clone())
+            .request_id(req_id.clone())
+        if use_codemode {
+            let scope = host_blood.contracts.RunScope {
+                mission_id: run_id.clone(),
+                attempt_id: req_id.clone(),
+            }
+            let grant = host_blood.contracts.TurnGrant {
+                scope: scope,
+                tools: case_item.allowed_tools.clone(),
+                timeout_ms: target.timeout_ms,
+                shell_allowed: false,
+            }
+            builder = builder.grant(grant).binding("eval-${req_id}")
+        }
+        let spec_res: Result<host_blood.agents.runtime.AgentSpec, host_blood.agents.runtime.BuildError> = try {
+            builder.build()?
+        }
+        let spec = match spec_res {
+            .Ok(s) => s,
+            .Err(_) => fail .InvalidConfig { message: "failed to build target spec for ${target.id}" },
+        }
+        let provider_label = spec.request.effective_selection.configuration.agent_id.clone()
+        let model_label = spec.request.effective_selection.configuration.model.clone().unwrap_or("")
+        let cm_sink: std.sync.Shared<std.sync.Mutex<Vec<eval_trace.TraceEvent>>> =
+            std.sync.Shared.new_mutex([])
+        let cm_start_ns = std.sys.Clock.now()
+        let outcome = if use_codemode {
+            let helper = helper_bin.clone().unwrap_or("")
+            provide {
+                host_blood.agents.runtime.NoopAgentObserver,
+                StaticMockDispatcher(case_item.mocks.clone()),
+                NeverCancelled,
+                TraceCodeModeObserver(cm_sink, cm_start_ns),
+                host_blood.toolkits.codemode.ProcessRuntime.Observed(helper),
+                host_blood.agents.Granted,
+                host_blood.agents.providers.ManagedProviders(
+                    env.vibe_program.clone(),
+                    env.vibe_args.clone(),
+                    env.vibe_cwd.clone(),
+                    env.pi_root.clone(),
+                    env.pi_cwd.clone(),
+                ),
+            } {
+                host_blood.agents.runtime.run_agent(spec)
+            }
+        } else {
+            provide {
+                host_blood.agents.runtime.NoopAgentObserver,
+                host_blood.agents.providers.ManagedProviders(
+                    env.vibe_program.clone(),
+                    env.vibe_args.clone(),
+                    env.vibe_cwd.clone(),
+                    env.pi_root.clone(),
+                    env.pi_cwd.clone(),
+                ),
+            } {
+                host_blood.agents.runtime.run_agent_tool_free(spec)
+            }
+        }
+        let observed_cm = std.sync.Shared.with_mutex(cm_sink) { mut evs => evs.clone() }
+        std.sync.Shared.release_mutex(move cm_sink)
+        let trace = match outcome {
+            .Completed { trace: .Some(tr), .. } => tr,
+            .Cancelled { trace: .Some(tr), .. } => tr,
+            .Stale { trace: .Some(tr), .. } => tr,
+            .Unavailable { trace: .Some(tr), .. } => tr,
+            .TimedOut { trace: .Some(tr), .. } => tr,
+            .Failed { trace: .Some(tr), .. } => tr,
+            _ => eval_trace.empty_trace(provider_label, model_label),
+        }
+        if !observed_cm.is_empty() {
+            merge_codemode_events(mut trace, observed_cm)
+        }
+        sakti_eval_sdk.TrialExecution {
+            termination: eval_trace.termination_label(trace.termination.clone()),
+            duration_ms: trace.duration_ms,
+            has_usage: trace.has_usage,
+            input_tokens: trace.input_tokens,
+            output_tokens: trace.output_tokens,
+            cached_tokens: trace.cached_tokens,
+            cost_usd: sakti_eval_sdk.finite_or_zero(trace.cost_usd),
+            trace: trace,
+        }
+    }
+}
+
+/// Live Tier 3 judge executing via `run_agent_tool_free` inside a fresh empty
+/// `0o700` directory with an isolated `ManagedProviders` instance.
+pub layer SaktiHostJudge(
+    judge_spec: sakti_eval_sdk.TargetSpec,
+    env: host_blood.agents.runtime.ProviderEnv,
+): sakti_eval_sdk.Judge needs {
+    std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Random,
+} {
+    fn evaluate(req: sakti_eval_sdk.JudgeRequest) -> sakti_eval_sdk.Grade {
+        let nonce_uuid = std.Uuid.v4() catch {
+            std.os.Errno { .. } => {
+                return sakti_eval_sdk.Grade {
+                    grader_name: req.grader_name.clone(),
+                    tier: .Judge,
+                    is_gate: false,
+                    score: sakti_eval_sdk.UnitScore.fail(),
+                    verdict: .Unknown,
+                    reason: "judge_random_unavailable",
+                    evidence_seqs: [],
+                }
+            },
+        }
+        let nonce = std.text.show(nonce_uuid)
+        let temp_dir = "/tmp/sakti-judge-${nonce}"
+        let created = try std.sys.Fs.create_dir_mode(temp_dir.clone(), 0o700u32)
+        if created.is_err() {
+            return sakti_eval_sdk.Grade {
+                grader_name: req.grader_name.clone(),
+                tier: .Judge,
+                is_gate: false,
+                score: sakti_eval_sdk.UnitScore.fail(),
+                verdict: .Unknown,
+                reason: "judge_temp_dir_failed",
+                evidence_seqs: [],
+            }
+        }
+        defer { std.sys.Fs.remove_tree(temp_dir.clone()) ?? () }
+        let prompt = sakti_eval_sdk.build_judge_prompt(req.clone(), nonce)
+        let judge_builder_res: Result<host_blood.agents.runtime.AgentBuilder, sakti_eval_sdk.EvalError> = try {
+            build_agent_builder(judge_spec.clone())?
+        }
+        let judge_builder = match judge_builder_res {
+            .Ok(b) => b,
+            .Err(_) => {
+                return sakti_eval_sdk.Grade {
+                    grader_name: req.grader_name.clone(),
+                    tier: .Judge,
+                    is_gate: false,
+                    score: sakti_eval_sdk.UnitScore.fail(),
+                    verdict: .Unknown,
+                    reason: "judge_builder_invalid",
+                    evidence_seqs: [],
+                }
+            },
+        }
+        let built = try judge_builder
+            .prompt(prompt)
+            .request_id("judge-${req.grader_name}")
+            .tool_call_policy(.Fail { code: "judge_tool_denied" })
+            .codemode_policy(.Fail { code: "judge_tool_denied" })
+            .record_trace(false)
+            .build()
+        let spec = match built {
+            .Ok(s) => s,
+            .Err(_) => {
+                return sakti_eval_sdk.Grade {
+                    grader_name: req.grader_name.clone(),
+                    tier: .Judge,
+                    is_gate: false,
+                    score: sakti_eval_sdk.UnitScore.fail(),
+                    verdict: .Unknown,
+                    reason: "judge_builder_invalid",
+                    evidence_seqs: [],
+                }
+            },
+        }
+        let isolated = host_blood.agents.runtime.provider_env_with_cwd(env.clone(), temp_dir)
+        let outcome = provide {
+            host_blood.agents.runtime.NoopAgentObserver,
+            host_blood.agents.providers.ManagedProviders(
+                isolated.vibe_program,
+                isolated.vibe_args,
+                isolated.vibe_cwd,
+                isolated.pi_root,
+                isolated.pi_cwd,
+            ),
+        } {
+            host_blood.agents.runtime.run_agent_tool_free(spec)
+        }
+        match outcome {
+            .Completed { text, .. } => sakti_eval_sdk.parse_judge_verdict(req.grader_name, text),
+            .TimedOut { .. } => sakti_eval_sdk.Grade {
+                grader_name: req.grader_name.clone(),
+                tier: .Judge,
+                is_gate: false,
+                score: sakti_eval_sdk.UnitScore.fail(),
+                verdict: .Unknown,
+                reason: "judge_timeout",
+                evidence_seqs: [],
+            },
+            _ => sakti_eval_sdk.Grade {
+                grader_name: req.grader_name.clone(),
+                tier: .Judge,
+                is_gate: false,
+                score: sakti_eval_sdk.UnitScore.fail(),
+                verdict: .Unknown,
+                reason: "judge_execution_failed",
+                evidence_seqs: [],
+            },
+        }
+    }
+}

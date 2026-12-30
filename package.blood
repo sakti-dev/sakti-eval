@@ -1,0 +1,46 @@
+Package {
+    name: "sakti_evals"
+    version: "0.1.0"
+    entry: "sakti_evals.cli.main"
+    ffi: Ffi {}
+    deps: [
+        Dep {
+            name: "eval_trace"
+            source: .Git {
+                url: "file:///home/eekrain/CODE/sakti-blood-rewrite"
+                rev: "1a05da1fe08bb1a62fe18a6bdd4d954cb94eb2e3"
+                path: "packages/eval-trace"
+            }
+        }
+        Dep {
+            name: "sakti_eval_sdk"
+            source: .Git {
+                url: "file:///home/eekrain/CODE/sakti-blood-rewrite"
+                rev: "1a05da1fe08bb1a62fe18a6bdd4d954cb94eb2e3"
+                path: "packages/sakti-eval-sdk"
+            }
+            caps: [.Clock, .Fs, .Stdio, .Random]
+        }
+        Dep {
+            name: "host_blood"
+            source: .Git {
+                url: "file:///home/eekrain/CODE/sakti-blood-rewrite"
+                rev: "1a05da1fe08bb1a62fe18a6bdd4d954cb94eb2e3"
+                path: "apps/host-blood"
+            }
+            allow_ffi: true
+            allow_callbacks: ["sakti_iroh_adopt_skills", "sakti_iroh_plan_tick", "sakti_iroh_poll", "sakti_iroh_prepare_db", "sakti_iroh_recover_scripts", "sakti_iroh_request", "sakti_iroh_script_bridge", "sakti_iroh_serve_loop", "sakti_iroh_stop_worker_recovery"]
+            caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+        }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+    grants: [
+        Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }
+        Grant { via: ["host_blood", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Grant { via: ["host_blood", "workspace_layer"], caps: [.Clock, .Env, .Fs, .Process, .Stdio], allow_ffi: true }
+        Grant { via: ["host_blood", "http", "schedule"], caps: [.Clock] }
+        Grant { via: ["host_blood", "http", "tls"], caps: [.Fs] }
+        Grant { via: ["host_blood", "http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}

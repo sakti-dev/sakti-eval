@@ -1,0 +1,131 @@
+Lock {
+  deps: [
+    LockedDep {
+      name: "bsqlite"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      commit: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+      hash: "blake3:0b4426d11974e886ac3b12c4ab2630d7d8eae745d23aa20ae221bdec1ef13e7a"
+      path: "pkg/bsqlite"
+      caps: [.Clock, .Fs, .Stdio]
+    }
+    LockedDep {
+      name: "eval_trace"
+      url: "file:///home/eekrain/CODE/sakti-blood-rewrite"
+      version: "0.1.0"
+      commit: "1a05da1fe08bb1a62fe18a6bdd4d954cb94eb2e3"
+      hash: "blake3:d829295e2221d3b39eab49666f643cbffb3dc0fee61cee82d5393885b1a67953"
+      path: "packages/eval-trace"
+    }
+    LockedDep {
+      name: "host_blood"
+      url: "file:///home/eekrain/CODE/sakti-blood-rewrite"
+      version: "0.1.0"
+      commit: "1a05da1fe08bb1a62fe18a6bdd4d954cb94eb2e3"
+      hash: "blake3:ccd71d370f49dfd7d0fedcc211b867b88dbc079c19bb39e76a11fad24f4d6035"
+      path: "apps/host-blood"
+      deps: ["eval_trace", "http", "regex", "sql", "sql.sqlite", "workspace_layer"]
+      caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+      allow_ffi: true
+      allow_callbacks: ["sakti_iroh_adopt_skills", "sakti_iroh_plan_tick", "sakti_iroh_poll", "sakti_iroh_prepare_db", "sakti_iroh_recover_scripts", "sakti_iroh_request", "sakti_iroh_script_bridge", "sakti_iroh_serve_loop", "sakti_iroh_stop_worker_recovery"]
+    }
+    LockedDep {
+      name: "html"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      commit: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+      hash: "blake3:e81883eccacc6e33d32738ae484c0ca77c5849687976d7fe8bc678f8ce5fa0f7"
+      path: "pkg/html"
+    }
+    LockedDep {
+      name: "http"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.25"
+      commit: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+      hash: "blake3:3b9ff866b1360c009a7e267d965ff1ec76434ab76fa3a07d026cbb3b4ef9ee95"
+      path: "pkg/http"
+      deps: ["html", "schedule", "tls", "tls.io"]
+      caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    }
+    LockedDep {
+      name: "regex"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.25"
+      commit: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+      hash: "blake3:e872fa29f55fc1729be6d6f2e55ee4ea6b66c0b7a0e097bbde3ee8ccb839b60d"
+      path: "pkg/regex"
+    }
+    LockedDep {
+      name: "sakti_eval_sdk"
+      url: "file:///home/eekrain/CODE/sakti-blood-rewrite"
+      version: "0.1.0"
+      commit: "1a05da1fe08bb1a62fe18a6bdd4d954cb94eb2e3"
+      hash: "blake3:54e4c832f8b638eacb41b3485b9026715678c113cec24879d19a7fefb014a13a"
+      path: "packages/sakti-eval-sdk"
+      deps: ["eval_trace", "sql", "sql.sqlite"]
+      caps: [.Clock, .Fs, .Random, .Stdio]
+    }
+    LockedDep {
+      name: "schedule"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      commit: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+      hash: "blake3:71475867d16c16313a0f1c44bb218c9dc122c06cdbe75127ba80346b8b6c7c6b"
+      path: "pkg/schedule"
+      caps: [.Clock]
+    }
+    LockedDep {
+      name: "sql"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.25"
+      commit: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+      hash: "blake3:66e201234911c1ae2f3455c628c02e4b4d70c86ef8803deec1b83829155a67a0"
+      path: "pkg/sql"
+      caps: [.Clock]
+    }
+    LockedDep {
+      name: "sql.sqlite"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.25"
+      commit: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+      hash: "blake3:423a3a53a4f46965be293229ffa91b42abfb549340293dc58504466d55676a69"
+      path: "pkg/sql/sqlite"
+      deps: ["bsqlite", "sql"]
+      caps: [.Clock, .Fs, .Stdio]
+    }
+    LockedDep {
+      name: "tls"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      commit: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+      hash: "blake3:d93e44a6d2fa149207fed7d2b40b3f12e86bec681b75b3934ff607aa8d1a4136"
+      path: "pkg/tls"
+      caps: [.Fs]
+    }
+    LockedDep {
+      name: "tls.io"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      commit: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+      hash: "blake3:3fcfe5968dffca7ee721e4322cd84e04cbe50f74a805190272bb7936d453d69c"
+      path: "pkg/tls/io"
+      deps: ["tls"]
+      caps: [.Fs, .Net]
+    }
+    LockedDep {
+      name: "workspace_layer"
+      url: "file:///home/eekrain/CODE/sakti-blood-rewrite"
+      version: "0.1.0"
+      commit: "1a05da1fe08bb1a62fe18a6bdd4d954cb94eb2e3"
+      hash: "blake3:2b522e577d9bc5cb200c53f3af8d1bec135712459b6b187a22390e9caf0c57d0"
+      path: "apps/workspace-layer"
+      deps: ["sql", "sql.sqlite"]
+      caps: [.Clock, .Env, .Fs, .Process, .Stdio]
+      allow_ffi: true
+    }
+  ]
+}

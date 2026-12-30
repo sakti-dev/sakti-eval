@@ -1,0 +1,89 @@
+namespace sakti_evals.suites
+
+priv fn mode_projects_json(mode: str, projects: Vec<str>) -> str {
+    std.json.encode(sakti_evals.graders.ModeProjectsParams {
+        mode: mode.clone(),
+        projects: projects.clone(),
+    })
+}
+
+priv fn covers_deliverables_json(
+    mode: str,
+    projects: Vec<str>,
+    deliverable_ids: Vec<str>,
+    deliverable_projects: Vec<str>,
+) -> str {
+    std.json.encode(sakti_evals.graders.CoversDeliverablesParams {
+        mode: mode.clone(),
+        projects: projects.clone(),
+        deliverable_ids: deliverable_ids.clone(),
+        deliverable_projects: deliverable_projects.clone(),
+    })
+}
+
+priv fn parallelism_json(mode: str, projects: Vec<str>, min_width: u64) -> str {
+    std.json.encode(sakti_evals.graders.ParallelismParams {
+        mode: mode.clone(),
+        projects: projects.clone(),
+        min_width: min_width,
+    })
+}
+
+/// Specify Leader DAG skill evaluation suite.
+/// `{seq, dag, max}` are modeled as separate `Case`s so `--provider` without
+/// `--target` still evaluates all three orchestration modes.
+pub fn specify_dag_modes_suite() -> sakti_eval_sdk.Suite {
+    let projects: Vec<str> = ["proj_a", "proj_b"]
+    let deliv_ids: Vec<str> = ["d_api", "d_ui"]
+    let deliv_projects: Vec<str> = ["proj_a", "proj_b"]
+    sakti_eval_sdk.Suite {
+        id: "specify_dag_modes",
+        description: "Verify Specify Leader produces valid, acyclic, parallelizable seq/dag/max plans.",
+        default_role: "specify",
+        default_timeout_ms: 90_000u64,
+        targets: sakti_evals.definitions.all_default_targets(),
+        cases: [
+            sakti_eval_sdk.Case {
+                id: "seq",
+                description: "Produce a valid sequential orchestration covering both deliverables.",
+                prompt: "Emit a valid SubmitOrchestration JSON covering proj_a (d_api) and proj_b (d_ui) in sequential mode.",
+                gates: [
+                    .CompletedCleanly,
+                    .Custom { name: "valid_orchestration_mode", params_json: mode_projects_json("seq", projects.clone()) },
+                    .Custom { name: "covers_all_deliverables", params_json: covers_deliverables_json("seq", projects.clone(), deliv_ids.clone(), deliv_projects.clone()) },
+                ],
+                scorers: [],
+            },
+            sakti_eval_sdk.Case {
+                id: "dag",
+                description: "Produce an acyclic parallel DAG covering both deliverables independently.",
+                prompt: "Emit a valid SubmitOrchestration JSON covering proj_a (d_api) and proj_b (d_ui) in parallel DAG mode.",
+                gates: [
+                    .CompletedCleanly,
+                    .Custom { name: "valid_orchestration_mode", params_json: mode_projects_json("dag", projects.clone()) },
+                    .Custom { name: "no_cycles", params_json: mode_projects_json("dag", projects.clone()) },
+                    .Custom { name: "covers_all_deliverables", params_json: covers_deliverables_json("dag", projects.clone(), deliv_ids.clone(), deliv_projects.clone()) },
+                    .Custom { name: "disjoint_parallel_scopes", params_json: mode_projects_json("dag", projects.clone()) },
+                ],
+                scorers: [
+                    .Custom { name: "dag_parallelism_quality", params_json: parallelism_json("dag", projects.clone(), 2u64) },
+                ],
+            },
+            sakti_eval_sdk.Case {
+                id: "max",
+                description: "Produce a max-parallelism plan with one ContractFreeze per project before WorkSlices.",
+                prompt: "Emit a valid SubmitOrchestration JSON covering proj_a (d_api) and proj_b (d_ui) in max mode with one contract_freeze per project.",
+                gates: [
+                    .CompletedCleanly,
+                    .Custom { name: "valid_orchestration_mode", params_json: mode_projects_json("max", projects.clone()) },
+                    .Custom { name: "no_cycles", params_json: mode_projects_json("max", projects.clone()) },
+                    .Custom { name: "covers_all_deliverables", params_json: covers_deliverables_json("max", projects.clone(), deliv_ids.clone(), deliv_projects.clone()) },
+                    .Custom { name: "disjoint_parallel_scopes", params_json: mode_projects_json("max", projects.clone()) },
+                ],
+                scorers: [
+                    .Custom { name: "dag_parallelism_quality", params_json: parallelism_json("max", projects, 2u64) },
+                ],
+            },
+        ],
+    }
+}

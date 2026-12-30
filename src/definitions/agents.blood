@@ -1,0 +1,59 @@
+namespace sakti_evals.definitions
+
+/// Default Vibe target for toolkit / skill / DAG evals.
+pub fn vibe_default() -> sakti_eval_sdk.EvalTarget {
+    sakti_eval_sdk.EvalTarget {
+        id: "vibe-default",
+        spec: sakti_eval_sdk.TargetSpec {
+            id: "vibe-default",
+            provider: "vibe",
+            model: .Some("devstral-2"),
+            role: "worker",
+            timeout_ms: 60_000u64,
+        },
+    }
+}
+
+/// Default Pi target for toolkit / skill / DAG evals.
+pub fn pi_default() -> sakti_eval_sdk.EvalTarget {
+    sakti_eval_sdk.EvalTarget {
+        id: "pi-default",
+        spec: sakti_eval_sdk.TargetSpec {
+            id: "pi-default",
+            provider: "pi",
+            model: .Some("anthropic/claude-sonnet-4-6"),
+            thinking: .Some("medium"),
+            role: "worker",
+            timeout_ms: 60_000u64,
+        },
+    }
+}
+
+/// Default Codex target for toolkit / skill / DAG evals.
+pub fn codex_default() -> sakti_eval_sdk.EvalTarget {
+    sakti_eval_sdk.EvalTarget {
+        id: "codex-default",
+        spec: sakti_eval_sdk.TargetSpec {
+            id: "codex-default",
+            provider: "codex",
+            model: .Some("gpt-5-codex"),
+            thinking: .Some("medium"),
+            role: "worker",
+            timeout_ms: 60_000u64,
+        },
+    }
+}
+
+pub fn default_judge_spec() -> sakti_eval_sdk.TargetSpec {
+    sakti_eval_sdk.TargetSpec {
+        id: "judge-default",
+        provider: "vibe",
+        model: .Some("devstral-2"),
+        role: "judge",
+        timeout_ms: 60_000u64,
+    }
+}
+
+pub fn all_default_targets() -> Vec<sakti_eval_sdk.EvalTarget> {
+    [vibe_default(), pi_default(), codex_default()]
+}
