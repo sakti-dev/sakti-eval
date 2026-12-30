@@ -13,7 +13,7 @@ Lock {
       name: "eval_trace"
       url: "https://github.com/sakti-dev/sakti-ade.git"
       version: "0.1.0"
-      commit: "94a3ea1ba3adfbf78a68538c0147648ce7e5336c"
+      commit: "c9f71b4cc058c06d1ee7aaf74785981a09401766"
       hash: "blake3:d829295e2221d3b39eab49666f643cbffb3dc0fee61cee82d5393885b1a67953"
       path: "packages/eval-trace"
     }
@@ -21,8 +21,8 @@ Lock {
       name: "sakti_eval_sdk"
       url: "https://github.com/sakti-dev/sakti-ade.git"
       version: "0.1.0"
-      commit: "94a3ea1ba3adfbf78a68538c0147648ce7e5336c"
-      hash: "blake3:e9298da77f97a974b25b22509385f9932ac6366891a19d7f0b94804a2eb63f79"
+      commit: "c9f71b4cc058c06d1ee7aaf74785981a09401766"
+      hash: "blake3:38b162b29799671c1897ffac8f68d8afea808cc8a88aaa9b11bb66fa637e32d7"
       path: "packages/sakti-eval-sdk"
       deps: ["eval_trace", "sql", "sql.sqlite"]
       caps: [.Clock, .Fs, .Random, .Stdio]

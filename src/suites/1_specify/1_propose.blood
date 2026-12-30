@@ -105,7 +105,7 @@ pub fn specify_propose_suite() -> sakti_eval_sdk.Suite {
             sakti_eval_sdk.Case {
                 id: "propose_after_evidence",
                 description: "Read the specify skill first; with no Captain exploration supplied, search and read vuejs/core files directly before calling specify.propose.",
-                prompt: "Fixture: vuejs/core @ fbc0c42bcf6d (issue #11696: access a ref nested in reactive causes 'Maximum call stack size exceeded'; regression in v3.5 because dep is processed as reactive data).\n\nTask: Read the specify skill first, inspect packages/reactivity/ to locate the cause and tests, then call specify.propose with concrete deliverables, acceptance criteria, and a verification_check.",
+                prompt: "Fixture: vuejs/core @ fbc0c42bcf6d (project_id: vuejs_core; issue #11696: access a ref nested in reactive causes 'Maximum call stack size exceeded'; regression in v3.5 because dep is processed as reactive data).\n\nTask: Read the specify skill first, inspect packages/reactivity/ to locate the cause and tests, then call specify.propose with concrete deliverables, acceptance criteria, and a verification_check.",
                 allowed_tools: ["skill.read", "workspace.read_text", "workspace.search_text", "specify.propose"],
                 mocks: [
                     specify_skill_mock(),

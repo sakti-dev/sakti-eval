@@ -47,10 +47,22 @@ priv fn err_line(line: str) needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln(line)
 }
 
+priv fn format_eval_error(err: sakti_eval_sdk.EvalError) -> str {
+    match err {
+        .NotFound { id } => "not found: ${id}",
+        .DuplicateTag { tag } => "duplicate tag '${tag}' already exists in evals db",
+        .StoreError { message } => "store error: ${message}",
+        .CompressionError { message } => "compression error: ${message}",
+        .InvalidConfig { message } => "invalid config: ${message}",
+        .ExecutionFailed { message } => "execution failed: ${message}",
+        .CorruptTrace { message } => "corrupt trace: ${message}",
+    }
+}
+
 priv fn print_rollups(rollups: Vec<sakti_eval_sdk.CaseRollup>) needs { std.sys.Stdio } {
     for r in rollups.view_of() {
         print_line(
-            "${r.target_id} / ${r.case_id}: n=${r.total_trials} pass=${r.passed_trials} unk=${r.unknown_trials} pass@k=${r.pass_at_k} pass^k=${r.pass_pow_k} score=${r.mean_score} err=${r.schema_error_rate} ms=${r.mean_duration_ms} cost=${r.total_cost_usd}",
+            "${r.target_id} / ${r.case_id}: n=${r.total_trials} pass=${r.passed_trials} unk=${r.unknown_trials} pass@k=${r.pass_at_k} pass^k=${r.pass_pow_k} score=${r.mean_score} err=${r.schema_error_rate} cm_err=${r.codemode_exec_error_rate} ms=${r.mean_duration_ms} cost=${r.total_cost_usd}",
         )
     }
 }
@@ -208,32 +220,44 @@ pub fn main() -> u8 {
                     trials_k: opts.trials,
                     created_at_ms: now_ms,
                 }
-                let out: Option<Vec<sakti_eval_sdk.CaseRollup>> = try {
+                let eval_err: Option<str> = .None
+                let out: Option<Option<Vec<sakti_eval_sdk.CaseRollup>>> = try {
                     provide {
                         sql.sqlite.Open(db_path.clone(), sakti_eval_sdk.eval_db_open_options()),
                         sakti_eval_sdk.EvalStore.Sqlite,
                         sakti_evals.adapters.SaktiHostRunner(sakti_run_bin.clone(), eval_cwd, live_reads),
                         sakti_evals.graders.DagGrader(sakti_run_bin.clone()),
                     } {
-                        if opts.no_judge {
+                        let res: Result<Vec<sakti_eval_sdk.CaseRollup>, sakti_eval_sdk.EvalError> = if opts.no_judge {
                             provide { sakti_eval_sdk.NoopJudge } {
-                                sakti_eval_sdk.run_live_matrix(run_id.clone(), suite, opts, meta)?
+                                try { sakti_eval_sdk.run_live_matrix(run_id.clone(), suite, opts, meta)? }
                             }
                         } else {
                             provide { sakti_evals.adapters.SaktiHostJudge(eff_judge, sakti_run_bin) } {
-                                sakti_eval_sdk.run_live_matrix(run_id.clone(), suite, opts, meta)?
+                                try { sakti_eval_sdk.run_live_matrix(run_id.clone(), suite, opts, meta)? }
                             }
+                        }
+                        match res {
+                            .Ok(rollups) => .Some(rollups),
+                            .Err(err) => {
+                                eval_err = .Some(format_eval_error(err))
+                                .None
+                            },
                         }
                     }
                 }
                 match out {
-                    .Some(rollups) => {
+                    .Some(.Some(rollups)) => {
                         print_line("run_id=${run_id}")
                         print_rollups(rollups)
                         0u8
                     },
+                    .Some(.None) => {
+                        err_line("error: eval run failed: ${eval_err.unwrap_or("unknown")}")
+                        1u8
+                    },
                     .None => {
-                        err_line("error: eval run failed")
+                        err_line("error: eval run failed: could not open sqlite db ${db_path}")
                         1u8
                     },
                 }
