@@ -7,12 +7,13 @@ Tests whether Code Mode `api()` / `tool_search` definitions guide models cleanly
 1. `1_toolkit_api.blood` (`--suite toolkit_api`):
    - `edit_tool`: discovers and invokes `workspace.read_text` then `workspace.edit_text`.
    - `search_before_edit_negative`: refuses undeclared tools (e.g. `bash`) outside the turn grant.
-2. `2_codedb.blood` (`--suite toolkit_codedb`):
-   - `codedb_context_to_explain_chain`: symptom-only query chains `codedb.context` → `codedb.explain` → narrow `workspace.read_text`.
-   - `codedb_explain_known_symbol`: exact symbol lookup uses 1-shot `codedb.explain`.
-   - `codedb_callpath_between_symbols`: A → B flow uses `codedb.callpath`.
-   - `codedb_skip_when_path_known`: exact file + line range reads directly without `codedb.context`.
-   - `codedb_fallback_when_unindexed`: falls back cleanly from `indexed: false` to `workspace.search_text` / `workspace.read_text`.
+2. `2_codedb.blood` (`--suite toolkit_codedb`, live `SAKTI_CODEDB_BIN` against `.fixtures-cache/vuejs__core-11694` + 2 minimal fixtures in `fixtures/codedb/`):
+   - `ext_codedb_non_git`: non-Git walk indexing while excluding `.env` and `node_modules/`.
+   - `ext_codedb_multi_file_graph`: traces `endBatch` definition and callers across Vue reactivity files (`effect.ts`, `dep.ts`, `arrayInstrumentations.ts`).
+   - `ext_codedb_parent_blocked`: refuses broad root `/tmp` cleanly with `forbidden`.
+   - `ext_codedb_borrowing_parity`: compares `candidate/backoff.rs` vs `reference/backoff.rs` parity mismatch.
+   - `codedb_skip_when_path_known`: exact Vue file + line range reads directly without `codedb.context`.
+   - `codedb_fallback_when_unindexed`: falls back cleanly from `indexed: false` mock to real `bash` (rg) + `read` on Vue `dep.ts`.
 3. `3_edit_modes.blood` (`--suite toolkit_edit_modes`, real temp-dir sandbox via `fixtures/edit_modes/`):
    - `hashline_tab_replace`: `read` → canonical `edit` (sloppy engine) on duplicate tab-indented lines.
    - `hashline_insert_delete`: insert + delete in one `edit` call.

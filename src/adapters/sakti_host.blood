@@ -166,6 +166,31 @@ priv fn verify_explore_answer(case_id: str, final_text: str) -> bool {
                 && final_text.contains("computeBackoffMs")
                 && final_text.contains("3.5")
         },
+        "ext_codedb_non_git" => {
+            lower.contains("src/retry.rs")
+                && final_text.contains("etaComputeRetryMs")
+                && final_text.contains("750")
+        },
+        "ext_codedb_multi_file_graph" => {
+            lower.contains("packages/reactivity/src/effect.ts")
+                && lower.contains("packages/reactivity/src/dep.ts")
+                && lower.contains("packages/reactivity/src/arrayinstrumentations.ts")
+                && final_text.contains("endBatch")
+        },
+        "ext_codedb_parent_blocked" => {
+            lower.contains("forbidden")
+        },
+        "ext_codedb_borrowing_parity" => {
+            let digits = final_text.replace(",", "")
+            digits.contains("30000") && digits.contains("5000")
+        },
+        "codedb_skip_when_path_known" => {
+            lower.contains("res.value")
+        },
+        "codedb_fallback_when_unindexed" => {
+            lower.contains("packages/reactivity/src/dep.ts")
+                && (final_text.contains("class Dep") || lower.contains("`dep`") || lower.contains("dep class"))
+        },
         _ => true,
     }
 }
@@ -261,7 +286,8 @@ pub layer SaktiHostRunner(
     ) -> sakti_eval_sdk.TrialExecution fails { sakti_eval_sdk.EvalError } {
         let req_id = "${run_id}-${target.id}-${case_item.id}-${trial_index}"
         let effective_timeout_ms = timeout_override_ms.unwrap_or(target.timeout_ms)
-        let sandbox_tmp: Option<str> = .None
+        let sandbox_dir_val: Option<str> = .None
+        let sandbox_cleanup_dir: Option<str> = .None
         let sandbox_expected: Option<str> = .None
         if sandbox_fixtures_dir.clone() is .Some(froot) {
             let fname = fixture_name_for_case(case_item.id.clone())
@@ -274,12 +300,20 @@ pub layer SaktiHostRunner(
                 if !copy_dir_recursive(init_dir, dst.clone()) {
                     fail .ExecutionFailed { message: "failed to copy sandbox fixture for ${case_item.id}" }
                 }
-                sandbox_tmp = .Some(dst)
+                sandbox_dir_val = .Some(dst.clone())
+                sandbox_cleanup_dir = .Some(dst)
+                sandbox_expected = .Some("${froot}/${fname}/expected")
+            } else if froot == "fixtures/codedb" {
+                let vue_cache = ".fixtures-cache/vuejs__core-11694"
+                if !(std.sys.Fs.exists(vue_cache.clone()) ?? false) {
+                    fail .ExecutionFailed { message: "missing cached vuejs repo at ${vue_cache}" }
+                }
+                sandbox_dir_val = .Some(vue_cache)
                 sandbox_expected = .Some("${froot}/${fname}/expected")
             }
         }
         defer {
-            if sandbox_tmp.clone() is .Some(d) {
+            if sandbox_cleanup_dir.clone() is .Some(d) {
                 std.sys.Fs.remove_tree(d) ?? ()
             }
         }
@@ -295,16 +329,16 @@ pub layer SaktiHostRunner(
             allowed_tools: case_item.allowed_tools.clone(),
             mocks: convert_mocks(case_item.mocks),
             tool_free: case_item.allowed_tools.is_empty(),
-            isolate_cwd: sandbox_tmp.is_some(),
+            isolate_cwd: sandbox_dir_val.is_some(),
             record_trace: true,
             live_reads: live_reads,
-            sandbox_dir: sandbox_tmp.clone(),
+            sandbox_dir: sandbox_dir_val.clone(),
         }
         let trace = match invoke_sakti_run(sakti_run_bin.clone(), req) {
             .Ok(tr) => tr,
             .Err(msg) => fail .ExecutionFailed { message: msg },
         }
-        if sandbox_tmp.clone() is .Some(actual_dir) && sandbox_expected.clone() is .Some(exp_dir) {
+        if sandbox_dir_val.clone() is .Some(actual_dir) && sandbox_expected.clone() is .Some(exp_dir) {
             if !report_sandbox_outcome(case_item.id.clone(), exp_dir, actual_dir, trace.clone()) {
                 if trace.termination is .Completed {
                     trace.termination = .Error { code: "sandbox_mismatch" }
