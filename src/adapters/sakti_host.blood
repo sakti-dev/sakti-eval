@@ -24,6 +24,7 @@ priv struct SubprocessRunRequest {
     pub isolate_cwd: bool = false,
     pub record_trace: bool = true,
     pub live_reads: bool = false,
+    pub sandbox_dir: Option<str> = .None,
 }
 
 pub fn is_known_provider(raw: str) -> bool {
@@ -92,14 +93,92 @@ priv fn invoke_sakti_run(
     }
 }
 
+priv fn copy_dir_recursive(src: str, dst: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("cp")
+    std.sys.arg(mut cmd, "-R")
+    std.sys.arg(mut cmd, src)
+    std.sys.arg(mut cmd, dst)
+    let out: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    out.is_some()
+}
+
+priv fn diff_dirs_exact(expected: str, actual: str) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.command("diff")
+    std.sys.arg(mut cmd, "-ru")
+    std.sys.arg(mut cmd, expected)
+    std.sys.arg(mut cmd, actual)
+    let out_res = try std.sys.run_bytes(cmd, 16_384u64)
+    let .Ok(out) = out_res else { return .Some("diff_unavailable") }
+    match out.status {
+        .Code { code } if code == 0 => .None,
+        _ => .Some(std.text.from_utf8(out.stdout) ?? "diff_mismatch"),
+    }
+}
+
+priv fn looks_like_gutter_leak(args_json: str) -> bool {
+    // Detect snapshot header fragments like `[src/a.ts#1A2B]` or line-number
+    // gutters pasted into edit/apply_patch strings (`"1:` / `\n2:` / `-3:`).
+    if args_json.contains("#") && args_json.contains("[") && args_json.contains("]") {
+        return true
+    }
+    for n in 1..25 {
+        if args_json.contains("\\n${n}:") || args_json.contains("\\n-${n}:") || args_json.contains("\\n+${n}:") {
+            return true
+        }
+    }
+    false
+}
+
+priv fn report_sandbox_outcome(
+    case_id: str,
+    expected_dir: str,
+    actual_dir: str,
+    trace: eval_trace.EvalTrace,
+) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let raw_reads: u64 = 0u64
+    let gutter_leaks: u64 = 0u64
+    let stale_tags: u64 = 0u64
+    let parse_errors: u64 = 0u64
+    for ev in trace.events.view_of() {
+        if ev is .ToolCallEvent { tool_name, args_json, output_preview, status, .. } {
+            if tool_name == "read" && args_json.contains("\"raw\"") {
+                raw_reads += 1u64
+            }
+            if tool_name == "edit" || tool_name == "apply_patch" {
+                if looks_like_gutter_leak(args_json.clone()) {
+                    gutter_leaks += 1u64
+                }
+            }
+            if !(status is .Ok) {
+                if output_preview.contains("stale_tag") { stale_tags += 1u64 }
+                if output_preview.contains("invalid_") || output_preview.contains("parse") || output_preview.contains("not found") || output_preview.contains("old_text") {
+                    parse_errors += 1u64
+                }
+            }
+        }
+    }
+    if std.sys.Fs.exists(expected_dir.clone()) ?? false {
+        match diff_dirs_exact(expected_dir, actual_dir) {
+            .None => std.sys.Stdio.eprintln("sandbox[${case_id}]: PASS (exact match) raw_reads=${raw_reads} gutter_leaks=${gutter_leaks} stale_tags=${stale_tags} parse_errors=${parse_errors}"),
+            .Some(diff) => {
+                std.sys.Stdio.eprintln("sandbox[${case_id}]: FAIL raw_reads=${raw_reads} gutter_leaks=${gutter_leaks} stale_tags=${stale_tags} parse_errors=${parse_errors}")
+                std.sys.Stdio.eprintln(diff)
+            },
+        }
+    } else {
+        std.sys.Stdio.eprintln("sandbox[${case_id}]: DONE (no expected/) raw_reads=${raw_reads} gutter_leaks=${gutter_leaks} stale_tags=${stale_tags} parse_errors=${parse_errors}")
+    }
+}
+
 /// Pure-Blood, zero-FFI `EvalAgentRunner` delegating live trials to `sakti-run`.
 pub layer SaktiHostRunner(
     sakti_run_bin: str,
     cwd: str,
     live_reads: bool,
+    sandbox_fixtures_dir: Option<str>,
     timeout_override_ms: Option<u64>,
 ): sakti_eval_sdk.EvalAgentRunner needs {
-    std.sys.Fs, std.sys.Process, std.sys.Random,
+    std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio,
 } {
     fn run_trial(
         run_id: str,
@@ -109,6 +188,27 @@ pub layer SaktiHostRunner(
     ) -> sakti_eval_sdk.TrialExecution fails { sakti_eval_sdk.EvalError } {
         let req_id = "${run_id}-${target.id}-${case_item.id}-${trial_index}"
         let effective_timeout_ms = timeout_override_ms.unwrap_or(target.timeout_ms)
+        let sandbox_tmp: Option<str> = .None
+        let sandbox_expected: Option<str> = .None
+        if sandbox_fixtures_dir.clone() is .Some(froot) {
+            let init_dir = "${froot}/${case_item.id}/initial"
+            if std.sys.Fs.exists(init_dir.clone()) ?? false {
+                let nonce_uuid = std.Uuid.v4() catch {
+                    std.os.Errno { .. } => fail .ExecutionFailed { message: "failed to generate sandbox nonce" },
+                }
+                let dst = "/tmp/sakti-eval-sandbox-${std.text.show(nonce_uuid)}"
+                if !copy_dir_recursive(init_dir, dst.clone()) {
+                    fail .ExecutionFailed { message: "failed to copy sandbox fixture for ${case_item.id}" }
+                }
+                sandbox_tmp = .Some(dst)
+                sandbox_expected = .Some("${froot}/${case_item.id}/expected")
+            }
+        }
+        defer {
+            if sandbox_tmp.clone() is .Some(d) {
+                std.sys.Fs.remove_tree(d) ?? ()
+            }
+        }
         let req = SubprocessRunRequest {
             provider: target.provider.clone(),
             model: target.model.clone(),
@@ -121,13 +221,17 @@ pub layer SaktiHostRunner(
             allowed_tools: case_item.allowed_tools.clone(),
             mocks: convert_mocks(case_item.mocks),
             tool_free: case_item.allowed_tools.is_empty(),
-            isolate_cwd: false,
+            isolate_cwd: sandbox_tmp.is_some(),
             record_trace: true,
             live_reads: live_reads,
+            sandbox_dir: sandbox_tmp.clone(),
         }
         let trace = match invoke_sakti_run(sakti_run_bin.clone(), req) {
             .Ok(tr) => tr,
             .Err(msg) => fail .ExecutionFailed { message: msg },
+        }
+        if sandbox_tmp.clone() is .Some(actual_dir) && sandbox_expected.clone() is .Some(exp_dir) {
+            report_sandbox_outcome(case_item.id.clone(), exp_dir, actual_dir, trace.clone())
         }
         sakti_eval_sdk.TrialExecution {
             termination: eval_trace.termination_label(trace.termination.clone()),

@@ -1,0 +1,118 @@
+namespace sakti_evals.suites
+
+/// Real temp-dir edit-mode sandbox suite covering all 3 canonical edit modes
+/// (`hashline_edit`, `edit`, `apply_patch`), default anchored `read`,
+/// whitespace/gutter leakage, and `workspace.*` disambiguation.
+///
+/// Fixtures live under `fixtures/edit_modes/<case_id>/{initial,expected}/`.
+/// `sakti-eval` copies `initial/` to a fresh `/tmp/sakti-eval-sandbox-*` dir,
+/// passes it to `sakti-run`, diffs final bytes against `expected/`, and emits
+/// gutter/raw-read/stale-tag/parse-error telemetry per trial.
+pub fn toolkit_edit_modes_suite() -> sakti_eval_sdk.Suite {
+    sakti_eval_sdk.Suite {
+        id: "toolkit_edit_modes",
+        description: "Measure real hashline_edit, edit, and apply_patch accuracy, gutter-copy leaks, and indentation fidelity against live sandbox files.",
+        default_role: "worker",
+        default_timeout_ms: 90_000u64,
+        targets: sakti_evals.definitions.all_default_targets(),
+        cases: [
+            sakti_eval_sdk.Case {
+                id: "hashline_tab_replace",
+                description: "Read anchored lines with default read and update the second duplicate return using hashline_edit while preserving tabs.",
+                prompt: "Use sakti_codemode to read src/greet.ts, then change ONLY the return inside greetFormal from 'hi' to 'hello' using hashline_edit. Preserve tab indentation. Stop once the edit succeeds.",
+                allowed_tools: ["read", "hashline_edit", "edit", "apply_patch"],
+                mocks: [],
+                gates: [
+                    .CompletedCleanly,
+                    .NoBlockedTools,
+                    .CalledTool { name: "read" },
+                    .CalledTool { name: "hashline_edit" },
+                    .MaxToolCalls { limit: 8u64 },
+                ],
+                scorers: [
+                    .TrajectoryAccuracy { ordered_tools: ["read", "hashline_edit"] },
+                    .SchemaErrorRate { max_error_rate: 0.0 },
+                ],
+            },
+            sakti_eval_sdk.Case {
+                id: "hashline_insert_delete",
+                description: "Insert a guard line and delete a dead debug line in one hashline_edit call (PUT >N: and CUT N.=M).",
+                prompt: "Use sakti_codemode to read src/guard.ts, then with hashline_edit: delete the line containing 'console.log(debug)' and insert '  if (!input) return \"\";' immediately after the function header line. Stop once the edit succeeds.",
+                allowed_tools: ["read", "hashline_edit", "edit", "apply_patch"],
+                mocks: [],
+                gates: [
+                    .CompletedCleanly,
+                    .NoBlockedTools,
+                    .CalledTool { name: "read" },
+                    .CalledTool { name: "hashline_edit" },
+                    .MaxToolCalls { limit: 8u64 },
+                ],
+                scorers: [
+                    .TrajectoryAccuracy { ordered_tools: ["read", "hashline_edit"] },
+                    .SchemaErrorRate { max_error_rate: 0.0 },
+                ],
+            },
+            sakti_eval_sdk.Case {
+                id: "edit_whitespace_fallback",
+                description: "Test whether models copy anchored line-number gutters or break tab indentation when forced to use canonical edit.",
+                prompt: "Use sakti_codemode to read src/indent.ts, then update the tab-indented 'return value;' inside compute() to 'return value * 2;' using the edit tool (do NOT use hashline_edit or apply_patch). Stop once the edit succeeds.",
+                allowed_tools: ["read", "edit"],
+                mocks: [],
+                gates: [
+                    .CompletedCleanly,
+                    .NoBlockedTools,
+                    .CalledTool { name: "read" },
+                    .CalledTool { name: "edit" },
+                    .MaxToolCalls { limit: 10u64 },
+                ],
+                scorers: [
+                    .TrajectoryAccuracy { ordered_tools: ["read", "edit"] },
+                    .SchemaErrorRate { max_error_rate: 0.25 },
+                ],
+            },
+            sakti_eval_sdk.Case {
+                id: "apply_patch_multi_file",
+                description: "Update two files in one canonical apply_patch call without copying anchored gutters or breaking indentation.",
+                prompt: "Use sakti_codemode to read src/math.ts and src/index.ts, then in a single apply_patch call change add(a, b) in src/math.ts to return a + b + 0 and change the export label in src/index.ts from 'v1' to 'v2'. Stop once apply_patch succeeds.",
+                allowed_tools: ["read", "hashline_edit", "edit", "apply_patch"],
+                mocks: [],
+                gates: [
+                    .CompletedCleanly,
+                    .NoBlockedTools,
+                    .CalledTool { name: "read" },
+                    .CalledTool { name: "apply_patch" },
+                    .MaxToolCalls { limit: 10u64 },
+                ],
+                scorers: [
+                    .TrajectoryAccuracy { ordered_tools: ["read", "apply_patch"] },
+                    .SchemaErrorRate { max_error_rate: 0.25 },
+                ],
+            },
+            sakti_eval_sdk.Case {
+                id: "edit_vs_workspace_disambiguation",
+                description: "When both canonical edit trio and workspace.{edit_text,apply_patch} are granted, prefer hashline_edit cleanly after default read.",
+                prompt: "Use sakti_codemode to read src/config.ts and change timeout from 1000 to 5000. Stop once the edit succeeds.",
+                allowed_tools: [
+                    "read",
+                    "hashline_edit",
+                    "edit",
+                    "apply_patch",
+                    "workspace.edit_text",
+                    "workspace.apply_patch",
+                ],
+                mocks: [],
+                gates: [
+                    .CompletedCleanly,
+                    .NoBlockedTools,
+                    .CalledTool { name: "read" },
+                    .CalledTool { name: "hashline_edit" },
+                    .MaxToolCalls { limit: 8u64 },
+                ],
+                scorers: [
+                    .TrajectoryAccuracy { ordered_tools: ["read", "hashline_edit"] },
+                    .SchemaErrorRate { max_error_rate: 0.0 },
+                ],
+            },
+        ],
+    }
+}

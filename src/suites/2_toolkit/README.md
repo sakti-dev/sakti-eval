@@ -13,6 +13,12 @@ Tests whether Code Mode `api()` / `tool_search` definitions guide models cleanly
    - `codedb_callpath_between_symbols`: A → B flow uses `codedb.callpath`.
    - `codedb_skip_when_path_known`: exact file + line range reads directly without `codedb.context`.
    - `codedb_fallback_when_unindexed`: falls back cleanly from `indexed: false` to `workspace.search_text` / `workspace.read_text`.
+3. `3_edit_modes.blood` (`--suite toolkit_edit_modes`, real temp-dir sandbox via `fixtures/edit_modes/`):
+   - `hashline_tab_replace`: anchored `read` → `hashline_edit` on duplicate tab-indented lines.
+   - `hashline_insert_delete`: `PUT >N:` + `CUT N.=M` in one `hashline_edit` call.
+   - `edit_whitespace_fallback`: forced `edit` after default anchored `read` to measure gutter leaks and tab preservation (and whether `format: "raw"` is actually used).
+   - `apply_patch_multi_file`: 2-file `apply_patch` after anchored `read`.
+   - `edit_vs_workspace_disambiguation`: prefers `hashline_edit` when canonical trio and `workspace.*` are both granted.
 
 ## Run
 
@@ -20,4 +26,5 @@ Tests whether Code Mode `api()` / `tool_search` definitions guide models cleanly
 sakti-eval run --suite toolkit_api --provider codex --model <model-slug> --tag toolkit-v0
 sakti-eval run --suite toolkit_codedb --provider codex --model <model-slug> --tag codedb-no-skill
 sakti-eval run --suite toolkit_codedb --skill-dir skills/codedb/v1 --provider codex --model <model-slug> --tag codedb-v1-skill
+sakti-eval run --suite toolkit_edit_modes --provider pi --model wireloop/glm-5.3-flash --no-timeout --no-judge --tag edit-modes-glm53
 ```
