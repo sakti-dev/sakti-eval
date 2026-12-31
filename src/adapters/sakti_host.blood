@@ -97,6 +97,7 @@ pub layer SaktiHostRunner(
     sakti_run_bin: str,
     cwd: str,
     live_reads: bool,
+    timeout_override_ms: Option<u64>,
 ): sakti_eval_sdk.EvalAgentRunner needs {
     std.sys.Fs, std.sys.Process, std.sys.Random,
 } {
@@ -107,12 +108,13 @@ pub layer SaktiHostRunner(
         case_item: sakti_eval_sdk.Case,
     ) -> sakti_eval_sdk.TrialExecution fails { sakti_eval_sdk.EvalError } {
         let req_id = "${run_id}-${target.id}-${case_item.id}-${trial_index}"
+        let effective_timeout_ms = timeout_override_ms.unwrap_or(target.timeout_ms)
         let req = SubprocessRunRequest {
             provider: target.provider.clone(),
             model: target.model.clone(),
             thinking: target.thinking.clone(),
             role: target.role.clone(),
-            timeout_ms: target.timeout_ms,
+            timeout_ms: effective_timeout_ms,
             cwd: cwd.clone(),
             request_id: req_id,
             prompt: case_item.prompt.clone(),

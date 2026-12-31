@@ -69,7 +69,7 @@ priv fn print_rollups(rollups: Vec<sakti_eval_sdk.CaseRollup>) needs { std.sys.S
 
 priv fn print_usage() needs { std.sys.Stdio } {
     err_line("usage:")
-    err_line("  sakti-eval run --suite <id> [--target <id>] [--case <id>] [--skill-dir <dir> | --skill-file <path>] [--cwd <dir>] [--live-reads] [--provider <vibe|pi|codex>] [--model <id>] [--thinking <level>] [--judge-provider <vibe|pi|codex>] [--judge-model <id>] [--judge-thinking <level>] [--trials N] [--tag <name>] [--no-judge] [--db <path>]")
+    err_line("  sakti-eval run --suite <id> [--target <id>] [--case <id>] [--skill-dir <dir> | --skill-file <path>] [--cwd <dir>] [--live-reads] [--timeout-ms N | --no-timeout] [--provider <vibe|pi|codex>] [--model <id>] [--thinking <level>] [--judge-provider <vibe|pi|codex>] [--judge-model <id>] [--judge-thinking <level>] [--trials N] [--tag <name>] [--no-judge] [--db <path>]")
     err_line("  sakti-eval replay --suite <id> --from <run_id_or_tag> [--tiers trace,toolkit,dag,judge] [--tag <name>] [--db <path>]")
     err_line("  sakti-eval diff <run_a> <run_b> [--db <path>]")
     err_line("  sakti-eval inspect <trial_id> [--db <path>]")
@@ -123,6 +123,7 @@ pub fn main() -> u8 {
                 let skill_override_path: Option<str> = .None
                 let eval_cwd = "."
                 let live_reads = false
+                let timeout_override_ms: Option<u64> = .None
                 let j: u64 = 1u64
                 while j < args.len() {
                     let flag = args[j].clone()
@@ -168,6 +169,14 @@ pub fn main() -> u8 {
                         },
                         "--tag" => { if next_arg(args.clone(), j) is .Some(v) { opts.tag = .Some(v); j += 2u64; continue } },
                         "--no-judge" => { opts.no_judge = true },
+                        "--no-timeout" => { timeout_override_ms = .Some(0u64) },
+                        "--timeout-ms" => {
+                            if next_arg(args.clone(), j) is .Some(v) {
+                                timeout_override_ms = .Some((try std.num.parse_u64(v)).ok().unwrap_or(0u64))
+                                j += 2u64
+                                continue
+                            }
+                        },
                         "--db" => { j += 2u64; continue },
                         _ => (),
                     }
@@ -225,7 +234,7 @@ pub fn main() -> u8 {
                     provide {
                         sql.sqlite.Open(db_path.clone(), sakti_eval_sdk.eval_db_open_options()),
                         sakti_eval_sdk.EvalStore.Sqlite,
-                        sakti_evals.adapters.SaktiHostRunner(sakti_run_bin.clone(), eval_cwd, live_reads),
+                        sakti_evals.adapters.SaktiHostRunner(sakti_run_bin.clone(), eval_cwd, live_reads, timeout_override_ms),
                         sakti_evals.graders.DagGrader(sakti_run_bin.clone()),
                     } {
                         let res: Result<Vec<sakti_eval_sdk.CaseRollup>, sakti_eval_sdk.EvalError> = if opts.no_judge {
