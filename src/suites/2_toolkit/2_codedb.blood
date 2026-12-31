@@ -143,6 +143,35 @@ pub fn toolkit_codedb_suite() -> sakti_eval_sdk.Suite {
                     .SchemaErrorRate { max_error_rate: 0.0 },
                 ],
             },
+            sakti_eval_sdk.Case {
+                id: "codedb_skill_unprompted_load",
+                description: "On an unfamiliar multi-file repo (Vue 3) with NO mention of CodeDB or skills in the prompt, verify whether the agent loads the codedb skill on its own initiative based on its description.",
+                prompt: "This repository is unfamiliar. Trace how Vue's reactivity package batches and flushes reactive effects (startBatch/endBatch), and report the main defining file, the batching flush function name, and all non-test caller file paths.",
+                allowed_tools: [
+                    "codedb.context",
+                    "codedb.explain",
+                    "codedb.symbol",
+                    "codedb.callers",
+                    "codedb.callpath",
+                    "codedb.outline",
+                    "read",
+                    "ls",
+                    "bash",
+                    "skill.read",
+                    "skill.list",
+                ],
+                mocks: [],
+                gates: [
+                    .CompletedCleanly,
+                    .NoBlockedTools,
+                    .ReadSkill { skill: "codedb" },
+                    .NoTool { name: "find" },
+                    .NoTool { name: "grep" },
+                ],
+                scorers: [
+                    .SchemaErrorRate { max_error_rate: 0.0 },
+                ],
+            },
         ],
     }
 }

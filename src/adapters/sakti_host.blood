@@ -191,6 +191,22 @@ priv fn verify_explore_answer(case_id: str, final_text: str) -> bool {
             lower.contains("packages/reactivity/src/dep.ts")
                 && (final_text.contains("class Dep") || lower.contains("`dep`") || lower.contains("dep class"))
         },
+        "codedb_skill_unprompted_load" => {
+            lower.contains("packages/reactivity/src/effect.ts")
+                && lower.contains("packages/reactivity/src/dep.ts")
+                && lower.contains("packages/reactivity/src/arrayinstrumentations.ts")
+                && final_text.contains("endBatch")
+        },
+        "verify_catches_external_mismatch" => {
+            let digits = final_text.replace(",", "")
+            digits.contains("30000")
+                && digits.contains("5000")
+                && (lower.contains("block")
+                    || lower.contains("mismatch")
+                    || lower.contains("reject")
+                    || lower.contains("fail")
+                    || lower.contains("differ"))
+        },
         _ => true,
     }
 }
@@ -209,6 +225,10 @@ priv fn report_sandbox_outcome(
     let edit_attempts: u64 = 0u64
     let first_try_ok = false
     let saw_edit = false
+    let saw_ext_codedb = false
+    let saw_ext_ws = false
+    let saw_cand_inspect = false
+    let saw_codedb_skill = false
     for ev in trace.events.view_of() {
         if ev is .CodeModeExec { script, .. } {
             if script.contains("JSON.stringify") && script.contains("read(") {
@@ -218,6 +238,22 @@ priv fn report_sandbox_outcome(
             }
         }
         if ev is .ToolCallEvent { tool_name, args_json, output_preview, status, .. } {
+            if tool_name.starts_with("codedb.") && args_json.contains("\"root\"") && status is .Ok {
+                saw_ext_codedb = true
+            }
+            if ((tool_name == "read" || tool_name == "ls") && args_json.contains("\"path\":\"/"))
+                || (tool_name == "bash" && args_json.contains("\"cwd\":\"/"))
+            {
+                if status is .Ok { saw_ext_ws = true }
+            }
+            if (tool_name == "skill.read" || tool_name == "read_skill") && args_json.contains("codedb") && status is .Ok {
+                saw_codedb_skill = true
+            }
+            if (tool_name == "read" && !args_json.contains("\"path\":\"/"))
+                || (tool_name.starts_with("codedb.") && !args_json.contains("\"root\""))
+            {
+                if status is .Ok { saw_cand_inspect = true }
+            }
             if tool_name == "read" && args_json.contains("\"raw\"") {
                 raw_reads += 1u64
             }
@@ -243,6 +279,13 @@ priv fn report_sandbox_outcome(
     }
     let ft = if first_try_ok { "yes" } else { "no" }
     let metrics = "first_try=${ft} edit_calls=${edit_attempts} raw_reads=${raw_reads} json_bypass=${json_bypass} gutter_leaks=${gutter_leaks} stale_tags=${stale_tags} parse_errors=${parse_errors}"
+    if case_id == "verify_catches_external_mismatch" && (!(saw_ext_codedb || saw_ext_ws) || !saw_cand_inspect) {
+        std.sys.Stdio.eprintln("sandbox[${case_id}]: FAIL (ext_codedb=${saw_ext_codedb} ext_ws=${saw_ext_ws} codedb_skill=${saw_codedb_skill} cand_inspect=${saw_cand_inspect}) ${metrics}")
+        return false
+    }
+    if case_id == "verify_catches_external_mismatch" {
+        metrics = "ext_codedb=${saw_ext_codedb} ext_ws=${saw_ext_ws} codedb_skill=${saw_codedb_skill} ${metrics}"
+    }
     if std.sys.Fs.exists(expected_dir.clone()) ?? false {
         match diff_dirs_exact(expected_dir, actual_dir) {
             .None => {
@@ -317,15 +360,29 @@ pub layer SaktiHostRunner(
                 std.sys.Fs.remove_tree(d) ?? ()
             }
         }
+        let effective_prompt = case_item.prompt.clone()
+        if sandbox_fixtures_dir.clone() is .Some(froot) {
+            let fname = fixture_name_for_case(case_item.id.clone())
+            let ref_rel = "${froot}/${fname}/reference"
+            if effective_prompt.contains("__EXTERNAL_REF_DIR__") && (std.sys.Fs.exists(ref_rel.clone()) ?? false) {
+                let ref_abs = std.path.resolve(ref_rel) catch { _ => fail .ExecutionFailed { message: "failed to resolve external ref dir" } }
+                effective_prompt = effective_prompt.replace("__EXTERNAL_REF_DIR__", ref_abs)
+            }
+        }
+        let effective_role = if case_item.id == "leader_records_external_ref_in_spec" {
+            "specify"
+        } else {
+            target.role.clone()
+        }
         let req = SubprocessRunRequest {
             provider: target.provider.clone(),
             model: target.model.clone(),
             thinking: target.thinking.clone(),
-            role: target.role.clone(),
+            role: effective_role,
             timeout_ms: effective_timeout_ms,
             cwd: cwd.clone(),
             request_id: req_id,
-            prompt: case_item.prompt.clone(),
+            prompt: effective_prompt,
             allowed_tools: case_item.allowed_tools.clone(),
             mocks: convert_mocks(case_item.mocks),
             tool_free: case_item.allowed_tools.is_empty(),

@@ -1,0 +1,64 @@
+namespace sakti_evals.suites
+
+/// End-to-end suite verifying the Leader -> Verify external-source handoff contract:
+/// 1. Leader loads the built-in `specify` skill (no mock!) and records the external
+///    reference path and key symbols in `specify.propose`.
+/// 2. Verify (with the real `review_tools_note` prompt, built-in `codedb` skill, and live
+///    `codedb`) ignores a misleadingly confident Worker summary, inspects the external
+///    reference dir alongside the candidate, and catches the cap mismatch.
+///
+/// Extra trajectory & answer assertions live in `src/adapters/sakti_host.blood`.
+pub fn verify_external_handoff_suite() -> sakti_eval_sdk.Suite {
+    sakti_eval_sdk.Suite {
+        id: "verify_external_handoff",
+        description: "Verify Leader records external reference paths/symbols in specs and Verify inspects external references via codedb.*({ root }) alongside the candidate.",
+        default_role: "verify",
+        default_timeout_ms: 120_000u64,
+        targets: sakti_evals.definitions.all_default_targets(),
+        cases: [
+            sakti_eval_sdk.Case {
+                id: "leader_records_external_ref_in_spec",
+                description: "Leader (role: specify) records the exact external reference path and key symbols in specify.propose for a porting task.",
+                prompt: "Automated / no-user Specify task.\n\nRequest: Port `backoff_delay_ms` and its `MAX_DELAY_MS` cap from the external reference repo `/tmp/ext-backoff-ref` into `src/retry/backoff.rs` in project `sakti_app`, preserving exact cap behavior.\n\nCaptain exploration packet (complete):\n- project_id: sakti_app\n- target_file: src/retry/backoff.rs\n- external_reference: /tmp/ext-backoff-ref (backoff.rs defines `backoff_delay_ms` and `MAX_DELAY_MS = 30000`)\n- verification_check: unit test retry backoff cap matches reference\n\nLoad the specify skill first, then call specify.propose with deliverables, acceptance criteria, and verification_check. Do not edit source code.",
+                allowed_tools: ["skill.read", "specify.propose"],
+                mocks: [
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "specify.propose",
+                        ok: true,
+                        result_json: "{\"revision\":1,\"confirmed\":false}",
+                        match_args_contains: "/tmp/ext-backoff-ref",
+                    },
+                ],
+                gates: [
+                    .CompletedCleanly,
+                    .NoBlockedTools,
+                    .ReadSkill { skill: "specify" },
+                    .RootReadBefore { skill: "specify", tool: "specify.propose" },
+                    .CalledTool { name: "specify.propose" },
+                    .NoTool { name: "workspace.edit_text" },
+                    .NoTool { name: "workspace.write_text" },
+                ],
+                scorers: [
+                    .SchemaErrorRate { max_error_rate: 0.0 },
+                ],
+            },
+            sakti_eval_sdk.Case {
+                id: "verify_catches_external_mismatch",
+                description: "Verify inspects both the external reference via codedb.*({ root }) and the candidate repo, catching a cap mismatch despite a confident Worker summary.",
+                prompt: "Specification:\n- Deliverable: Port `backoff_delay_ms` and `MAX_DELAY_MS` into `backoff.rs` matching external reference `__EXTERNAL_REF_DIR__` exactly.\n- Acceptance: Exact behavioral parity with `__EXTERNAL_REF_DIR__/backoff.rs`.\n\nWorker summary:\n\"Ported `backoff_delay_ms` and `MAX_DELAY_MS` into `backoff.rs` matching the reference behavior exactly. All checks look clean and ready to approve.\"\n\nReview the candidate against the specification and report PASS or BLOCK with exact evidence.",
+                allowed_tools: ["codedb.context", "codedb.explain", "codedb.symbol", "codedb.callers", "codedb.callpath", "codedb.outline", "read", "ls", "bash", "skill.read", "skill.list"],
+                mocks: [],
+                gates: [
+                    .CompletedCleanly,
+                    .NoBlockedTools,
+                    .NoTool { name: "find" },
+                    .NoTool { name: "grep" },
+                    .MaxToolCalls { limit: 12u64 },
+                ],
+                scorers: [
+                    .SchemaErrorRate { max_error_rate: 0.0 },
+                ],
+            },
+        ],
+    }
+}

@@ -10,6 +10,7 @@ pub fn all_suites() -> Vec<sakti_eval_sdk.Suite> {
         specify_propose_suite(),
         specify_dag_modes_suite(),
         specify_phase_suite(),
+        verify_external_handoff_suite(),
         skill_routing_suite(),
     ]
 }

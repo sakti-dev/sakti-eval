@@ -239,6 +239,7 @@ pub fn main() -> u8 {
                         "toolkit_edit_hard" => .Some("fixtures/edit_hard"),
                         "toolkit_codedb" => .Some("fixtures/codedb"),
                         "toolkit_bash_explore" => .Some("fixtures/bash_explore"),
+                        "verify_external_handoff" => .Some("fixtures/verify_external"),
                         _ => .None,
                     },
                 }
