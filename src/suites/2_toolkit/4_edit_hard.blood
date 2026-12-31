@@ -44,47 +44,28 @@ priv fn hard_case(
     }
 }
 
-/// Head-to-head real-sandbox stress suite comparing `sloppy_edit`, `edit`,
-/// and `apply_patch` across both baseline cases (duplicate blocks, escaping,
-/// far-apart hunks, 3-file boilerplate) and sloppy-advantaged cases (65-line
-/// block elision/deletion, 21x whole-word rename, nested block delete +
-/// before/after insert, JSON-hostile markdown with literal headers, and
-/// 6-file/12-hunk edits).
+/// Real-sandbox stress suite for the canonical `edit` tool (sloppy engine)
+/// across baseline cases (duplicate blocks, escaping, far-apart hunks, 3-file
+/// boilerplate) and hard cases (65-line block elision/deletion, 21x whole-word
+/// rename, nested block delete + before/after insert, JSON-hostile markdown
+/// with literal headers, and 6-file/12-hunk edits).
 pub fn toolkit_edit_hard_suite() -> sakti_eval_sdk.Suite {
     sakti_eval_sdk.Suite {
         id: "toolkit_edit_hard",
-        description: "Head-to-head stress test of sloppy_edit vs edit vs apply_patch across baseline and sloppy-advantaged editing tasks.",
+        description: "Stress test of the canonical edit tool (sloppy engine) across baseline and hard editing tasks.",
         default_role: "worker",
         default_timeout_ms: 180_000u64,
         targets: sakti_evals.definitions.all_default_targets(),
         cases: [
-            hard_case("dup_blocks_sloppy", "5 identical error blocks — change Gamma & Epsilon with sloppy_edit.", DUP_BLOCKS_PROMPT, "sloppy_edit"),
             hard_case("dup_blocks_edit", "5 identical error blocks — change Gamma & Epsilon with edit.", DUP_BLOCKS_PROMPT, "edit"),
-            hard_case("dup_blocks_patch", "5 identical error blocks — change Gamma & Epsilon with apply_patch.", DUP_BLOCKS_PROMPT, "apply_patch"),
-            hard_case("escaping_tabs_sloppy", "Regex + backslashes + mixed quotes + tabs with sloppy_edit.", ESCAPING_TABS_PROMPT, "sloppy_edit"),
             hard_case("escaping_tabs_edit", "Regex + backslashes + mixed quotes + tabs with edit.", ESCAPING_TABS_PROMPT, "edit"),
-            hard_case("escaping_tabs_patch", "Regex + backslashes + mixed quotes + tabs with apply_patch.", ESCAPING_TABS_PROMPT, "apply_patch"),
-            hard_case("far_apart_large_sloppy", "262-line file with 3 far-apart edits using sloppy_edit.", FAR_APART_PROMPT, "sloppy_edit"),
             hard_case("far_apart_large_edit", "262-line file with 3 far-apart edits using edit.", FAR_APART_PROMPT, "edit"),
-            hard_case("far_apart_large_patch", "262-line file with 3 far-apart edits using apply_patch.", FAR_APART_PROMPT, "apply_patch"),
-            hard_case("multi_file_3_sloppy", "3 files with identical boilerplate using sloppy_edit.", MULTI_FILE_3_PROMPT, "sloppy_edit"),
             hard_case("multi_file_3_edit", "3 files with identical boilerplate using edit.", MULTI_FILE_3_PROMPT, "edit"),
-            hard_case("multi_file_3_patch", "3 files with identical boilerplate using apply_patch.", MULTI_FILE_3_PROMPT, "apply_patch"),
-            hard_case("block_elision_wrap_sloppy", "156-line pipeline: edit sig/return + delete 65-line legacyTransform with sloppy_edit.", BLOCK_ELISION_PROMPT, "sloppy_edit"),
             hard_case("block_elision_wrap_edit", "156-line pipeline: edit sig/return + delete 65-line legacyTransform with edit.", BLOCK_ELISION_PROMPT, "edit"),
-            hard_case("block_elision_wrap_patch", "156-line pipeline: edit sig/return + delete 65-line legacyTransform with apply_patch.", BLOCK_ELISION_PROMPT, "apply_patch"),
-            hard_case("whole_word_rename_18_sloppy", "21 standalone acct renames with longer-identifier decoys using sloppy_edit.", WHOLE_WORD_RENAME_PROMPT, "sloppy_edit"),
             hard_case("whole_word_rename_18_edit", "21 standalone acct renames with longer-identifier decoys using edit.", WHOLE_WORD_RENAME_PROMPT, "edit"),
-            hard_case("whole_word_rename_18_patch", "21 standalone acct renames with longer-identifier decoys using apply_patch.", WHOLE_WORD_RENAME_PROMPT, "apply_patch"),
-            hard_case("delete_block_and_insert_sloppy", "Delete 60-line nested loop + insert before/after anchors with sloppy_edit.", DELETE_INSERT_PROMPT, "sloppy_edit"),
             hard_case("delete_block_and_insert_edit", "Delete 60-line nested loop + insert before/after anchors with edit.", DELETE_INSERT_PROMPT, "edit"),
-            hard_case("delete_block_and_insert_patch", "Delete 60-line nested loop + insert before/after anchors with apply_patch.", DELETE_INSERT_PROMPT, "apply_patch"),
-            hard_case("json_hostile_md_sloppy", "JSON-hostile markdown with Windows paths, regex, smart quotes, literal @@:open/End Patch using sloppy_edit.", JSON_HOSTILE_PROMPT, "sloppy_edit"),
             hard_case("json_hostile_md_edit", "JSON-hostile markdown with Windows paths, regex, smart quotes, literal @@:open/End Patch using edit.", JSON_HOSTILE_PROMPT, "edit"),
-            hard_case("json_hostile_md_patch", "JSON-hostile markdown with Windows paths, regex, smart quotes, literal @@:open/End Patch using apply_patch.", JSON_HOSTILE_PROMPT, "apply_patch"),
-            hard_case("multi_file_6_scale_sloppy", "6 service files x 2 edits (12 total) with boilerplate & tabs using sloppy_edit.", MULTI_FILE_6_PROMPT, "sloppy_edit"),
             hard_case("multi_file_6_scale_edit", "6 service files x 2 edits (12 total) with boilerplate & tabs using edit.", MULTI_FILE_6_PROMPT, "edit"),
-            hard_case("multi_file_6_scale_patch", "6 service files x 2 edits (12 total) with boilerplate & tabs using apply_patch.", MULTI_FILE_6_PROMPT, "apply_patch"),
         ],
     }
 }

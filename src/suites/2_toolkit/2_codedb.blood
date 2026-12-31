@@ -254,7 +254,7 @@ pub fn toolkit_codedb_suite() -> sakti_eval_sdk.Suite {
                     sakti_eval_sdk.ToolMock {
                         tool_name: "codedb.context",
                         ok: true,
-                        result_json: "{\"indexed\":false,\"hint\":\"Not indexed yet; use grep, find, and read.\"}",
+                        result_json: "{\"indexed\":false,\"hint\":\"Not indexed yet; use bash and read.\"}",
                     },
                     sakti_eval_sdk.ToolMock {
                         tool_name: "workspace.search_text",

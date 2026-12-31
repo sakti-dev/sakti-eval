@@ -14,17 +14,14 @@ Tests whether Code Mode `api()` / `tool_search` definitions guide models cleanly
    - `codedb_skip_when_path_known`: exact file + line range reads directly without `codedb.context`.
    - `codedb_fallback_when_unindexed`: falls back cleanly from `indexed: false` to `workspace.search_text` / `workspace.read_text`.
 3. `3_edit_modes.blood` (`--suite toolkit_edit_modes`, real temp-dir sandbox via `fixtures/edit_modes/`):
-   - `hashline_tab_replace`: anchored `read` → `hashline_edit` on duplicate tab-indented lines.
-   - `hashline_insert_delete`: `PUT >N:` + `CUT N.=M` in one `hashline_edit` call.
-   - `edit_whitespace_fallback`: forced `edit` after default anchored `read` to measure gutter leaks and tab preservation (and whether `format: "raw"` is actually used).
-   - `apply_patch_multi_file`: 2-file `apply_patch` after anchored `read`.
-   - `edit_vs_workspace_disambiguation`: prefers `hashline_edit` when canonical trio and `workspace.*` are both granted.
+   - `hashline_tab_replace`: `read` → canonical `edit` (sloppy engine) on duplicate tab-indented lines.
+   - `hashline_insert_delete`: insert + delete in one `edit` call.
+   - `edit_whitespace_fallback`: `edit` after default `read` to measure gutter leaks and tab preservation.
+   - `apply_patch_multi_file`: 2-file `edit` (`@@:open`) after `read`.
+   - `edit_vs_workspace_disambiguation`: prefers canonical `edit` when `edit` and `workspace.{edit_text,apply_patch}` are both granted.
 4. `4_edit_hard.blood` (`--suite toolkit_edit_hard`, real temp-dir sandbox via `fixtures/edit_hard/`):
-   - 12 head-to-head cases (4 hard scenarios × `hashline_edit` / `edit` / `apply_patch`):
-     - `dup_blocks_*`: 5 identical error blocks in one file; update only Gamma and Epsilon.
-     - `escaping_tabs_*`: regex literal + backslashes + mixed quotes + tabs + template literal.
-     - `far_apart_large_*`: 262-line repetitive file with 3 far-apart hunks.
-     - `multi_file_3_*`: 3 files with identical `validateTenant()` boilerplate.
+   - 9 canonical `edit` (sloppy engine) stress cases:
+     - `dup_blocks_edit`, `escaping_tabs_edit`, `far_apart_large_edit`, `multi_file_3_edit`, `block_elision_wrap_edit`, `whole_word_rename_18_edit`, `delete_block_and_insert_edit`, `json_hostile_md_edit`, `multi_file_6_scale_edit`.
 
 ## Run
 

@@ -130,12 +130,6 @@ priv fn looks_like_gutter_leak(args_json: str) -> bool {
 }
 
 priv fn fixture_name_for_case(case_id: str) -> str {
-    if case_id.ends_with("_hashline") {
-        return case_id[0..(case_id.len() - 9u64)].clone()
-    }
-    if case_id.ends_with("_sloppy") {
-        return case_id[0..(case_id.len() - 7u64)].clone()
-    }
     if case_id.ends_with("_edit") {
         return case_id[0..(case_id.len() - 5u64)].clone()
     }
@@ -171,14 +165,14 @@ priv fn report_sandbox_outcome(
             if tool_name == "read" && args_json.contains("\"raw\"") {
                 raw_reads += 1u64
             }
-            if tool_name == "hashline_edit" || tool_name == "sloppy_edit" || tool_name == "edit" || tool_name == "apply_patch" {
+            if tool_name == "edit" || tool_name == "apply_patch" {
                 edit_attempts += 1u64
                 if !saw_edit {
                     saw_edit = true
                     first_try_ok = status is .Ok
                 }
             }
-            if tool_name == "edit" || tool_name == "apply_patch" || tool_name == "sloppy_edit" {
+            if tool_name == "edit" || tool_name == "apply_patch" {
                 if looks_like_gutter_leak(args_json.clone()) {
                     gutter_leaks += 1u64
                 }
