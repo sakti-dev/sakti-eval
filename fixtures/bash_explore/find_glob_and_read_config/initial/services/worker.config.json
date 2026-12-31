@@ -1,0 +1,5 @@
+{
+  "service": "worker",
+  "port": 9092,
+  "timeoutMs": 12000
+}

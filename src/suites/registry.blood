@@ -6,6 +6,7 @@ pub fn all_suites() -> Vec<sakti_eval_sdk.Suite> {
         toolkit_codedb_suite(),
         toolkit_edit_modes_suite(),
         toolkit_edit_hard_suite(),
+        toolkit_bash_explore_suite(),
         specify_propose_suite(),
         specify_dag_modes_suite(),
         specify_phase_suite(),

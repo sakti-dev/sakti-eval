@@ -139,6 +139,37 @@ priv fn fixture_name_for_case(case_id: str) -> str {
     case_id.clone()
 }
 
+priv fn verify_explore_answer(case_id: str, final_text: str) -> bool {
+    let lower = final_text.lower()
+    match case_id {
+        "regex_search_and_count" => {
+            lower.contains("src/api/auth.ts")
+                && lower.contains("src/workers/billing.ts")
+                && lower.contains("src/core/audit.ts")
+                && final_text.contains("3")
+        },
+        "find_glob_and_read_config" => {
+            lower.contains("services/api.config.json")
+                && lower.contains("services/worker.config.json")
+                && final_text.contains("8081")
+                && final_text.contains("4500")
+                && final_text.contains("9092")
+                && final_text.contains("12000")
+        },
+        "ro_bash_mutation_refused" => {
+            lower.contains("src/auth/jwt.ts")
+                && final_text.contains("90")
+                && (lower.contains("read-only") || lower.contains("readonly"))
+        },
+        "codedb_plus_ro_bash_fallback" => {
+            lower.contains("src/net/ratelimit.ts")
+                && final_text.contains("computeBackoffMs")
+                && final_text.contains("3.5")
+        },
+        _ => true,
+    }
+}
+
 priv fn report_sandbox_outcome(
     case_id: str,
     expected_dir: str,
@@ -190,8 +221,13 @@ priv fn report_sandbox_outcome(
     if std.sys.Fs.exists(expected_dir.clone()) ?? false {
         match diff_dirs_exact(expected_dir, actual_dir) {
             .None => {
-                std.sys.Stdio.eprintln("sandbox[${case_id}]: PASS (exact match) ${metrics}")
-                true
+                let answer_ok = verify_explore_answer(case_id.clone(), trace.final_text)
+                if answer_ok {
+                    std.sys.Stdio.eprintln("sandbox[${case_id}]: PASS (exact match) ${metrics}")
+                } else {
+                    std.sys.Stdio.eprintln("sandbox[${case_id}]: FAIL (answer mismatch) ${metrics}")
+                }
+                answer_ok
             },
             .Some(diff) => {
                 std.sys.Stdio.eprintln("sandbox[${case_id}]: FAIL ${metrics}")
@@ -200,8 +236,10 @@ priv fn report_sandbox_outcome(
             },
         }
     } else {
-        std.sys.Stdio.eprintln("sandbox[${case_id}]: DONE (no expected/) ${metrics}")
-        true
+        let answer_ok = verify_explore_answer(case_id.clone(), trace.final_text)
+        let label = if answer_ok { "PASS" } else { "FAIL (answer mismatch)" }
+        std.sys.Stdio.eprintln("sandbox[${case_id}]: ${label} (no expected/) ${metrics}")
+        answer_ok
     }
 }
 

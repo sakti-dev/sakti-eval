@@ -1,0 +1,5 @@
+{
+  "service": "fixture-decoy",
+  "port": 7777,
+  "timeoutMs": 999
+}

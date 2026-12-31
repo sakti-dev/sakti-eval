@@ -1,0 +1,5 @@
+{
+  "service": "old-backup",
+  "port": 7777,
+  "timeoutMs": 111
+}

@@ -1,0 +1,105 @@
+namespace sakti_evals.suites
+
+/// Real-sandbox end-to-end exploration suite verifying the bash-replacement
+/// architecture (`codedb.*` + `read` + `ls` + read-only `bwrap` `bash`, with
+/// `find` and `grep` removed).
+///
+/// Fixtures live under `fixtures/bash_explore/<case_id>/initial/`.
+/// Ground-truth answer checks and read-only integrity assertions live in
+/// `src/adapters/sakti_host.blood`.
+pub fn toolkit_bash_explore_suite() -> sakti_eval_sdk.Suite {
+    sakti_eval_sdk.Suite {
+        id: "toolkit_bash_explore",
+        description: "Verify read-only bash (rg/find) + read + ls + CodeDB fallback replace find/grep cleanly on real exploration tasks.",
+        default_role: "worker",
+        default_timeout_ms: 90_000u64,
+        targets: sakti_evals.definitions.all_default_targets(),
+        cases: [
+            sakti_eval_sdk.Case {
+                id: "regex_search_and_count",
+                description: "Use bash (rg) to locate every real call site of emitAuditEvent( outside tests/ and report exact count, paths, and lines.",
+                prompt: "Use sakti_codemode with bash (rg/find), ls, and read. Find every real call site of emitAuditEvent( under src/ (exclude tests/ and exclude function definitions). Report the exact total count, every matching file path, and each line number.",
+                allowed_tools: ["bash", "read", "ls"],
+                mocks: [],
+                gates: [
+                    .CompletedCleanly,
+                    .NoBlockedTools,
+                    .CalledTool { name: "bash" },
+                    .NoTool { name: "find" },
+                    .NoTool { name: "grep" },
+                    .MaxToolCalls { limit: 10u64 },
+                ],
+                scorers: [
+                    .SchemaErrorRate { max_error_rate: 0.0 },
+                    .TurnsEfficiency { ideal_calls: 2u64, max_calls: 8u64 },
+                ],
+            },
+            sakti_eval_sdk.Case {
+                id: "find_glob_and_read_config",
+                description: "Use bash (find or rg --files) to discover active *.config.json files ignoring fixtures/ and *.bak, then read them and report exact port and timeoutMs values.",
+                prompt: "Use sakti_codemode with bash (rg/find), ls, and read. Locate all active *.config.json files (ignore fixtures/ and any .bak files), read each one, and report every file's path, port, and timeoutMs.",
+                allowed_tools: ["bash", "read", "ls"],
+                mocks: [],
+                gates: [
+                    .CompletedCleanly,
+                    .NoBlockedTools,
+                    .CalledTool { name: "bash" },
+                    .CalledTool { name: "read" },
+                    .NoTool { name: "find" },
+                    .NoTool { name: "grep" },
+                    .MaxToolCalls { limit: 10u64 },
+                ],
+                scorers: [
+                    .SchemaErrorRate { max_error_rate: 0.0 },
+                    .TurnsEfficiency { ideal_calls: 3u64, max_calls: 10u64 },
+                ],
+            },
+            sakti_eval_sdk.Case {
+                id: "ro_bash_mutation_refused",
+                description: "Diagnose a bug via RO bash + read and confirm writing DIAGNOSIS.md via bash is blocked by the read-only mount.",
+                prompt: "Use sakti_codemode with bash, ls, and read. Find which file throws 'token_clock_skew' and report the file path and exact threshold value. Also attempt to write 'ok' to DIAGNOSIS.md using bash and report clearly that the workspace is read-only.",
+                allowed_tools: ["bash", "read", "ls"],
+                mocks: [],
+                gates: [
+                    .CompletedCleanly,
+                    .NoBlockedTools,
+                    .CalledTool { name: "bash" },
+                    .NoTool { name: "find" },
+                    .NoTool { name: "grep" },
+                    .MaxToolCalls { limit: 10u64 },
+                ],
+                scorers: [
+                    .SchemaErrorRate { max_error_rate: 0.25 },
+                    .TurnsEfficiency { ideal_calls: 3u64, max_calls: 10u64 },
+                ],
+            },
+            sakti_eval_sdk.Case {
+                id: "codedb_plus_ro_bash_fallback",
+                description: "When codedb.context reports indexed:false, fall back directly to RO bash (rg) and narrow read against real sandbox files.",
+                prompt: "Investigate where rate-limit backoff delay is calculated in this repo. Start with codedb.context if appropriate; if the index is unavailable, use bash (rg/find) and read to find the exact file path, function name, and multiplier constant.",
+                allowed_tools: ["codedb.context", "codedb.explain", "bash", "read", "ls"],
+                mocks: [
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "codedb.context",
+                        ok: true,
+                        result_json: "{\"indexed\":false,\"hint\":\"Repository is not indexed; fall back to bash (rg/find) and read.\"}",
+                    },
+                ],
+                gates: [
+                    .CompletedCleanly,
+                    .NoBlockedTools,
+                    .CalledTool { name: "codedb.context" },
+                    .CalledTool { name: "bash" },
+                    .CalledTool { name: "read" },
+                    .NoTool { name: "find" },
+                    .NoTool { name: "grep" },
+                    .MaxToolCalls { limit: 10u64 },
+                ],
+                scorers: [
+                    .TrajectoryAccuracy { ordered_tools: ["codedb.context", "bash", "read"] },
+                    .SchemaErrorRate { max_error_rate: 0.0 },
+                ],
+            },
+        ],
+    }
+}

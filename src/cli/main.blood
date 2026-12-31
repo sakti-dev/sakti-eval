@@ -237,6 +237,7 @@ pub fn main() -> u8 {
                     .None => match suite.id {
                         "toolkit_edit_modes" => .Some("fixtures/edit_modes"),
                         "toolkit_edit_hard" => .Some("fixtures/edit_hard"),
+                        "toolkit_bash_explore" => .Some("fixtures/bash_explore"),
                         _ => .None,
                     },
                 }
