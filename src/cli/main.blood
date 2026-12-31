@@ -247,21 +247,36 @@ pub fn main() -> u8 {
                         sakti_evals.adapters.SaktiHostRunner(sakti_run_bin.clone(), eval_cwd, live_reads, eff_sandbox_fixtures, timeout_override_ms),
                         sakti_evals.graders.DagGrader(sakti_run_bin.clone()),
                     } {
-                        let res: Result<Vec<sakti_eval_sdk.CaseRollup>, sakti_eval_sdk.EvalError> = if opts.no_judge {
-                            provide { sakti_eval_sdk.NoopJudge } {
-                                try { sakti_eval_sdk.run_live_matrix(run_id.clone(), suite, opts, meta)? }
-                            }
-                        } else {
-                            provide { sakti_evals.adapters.SaktiHostJudge(eff_judge, sakti_run_bin) } {
-                                try { sakti_eval_sdk.run_live_matrix(run_id.clone(), suite, opts, meta)? }
-                            }
-                        }
-                        match res {
-                            .Ok(rollups) => .Some(rollups),
-                            .Err(err) => {
-                                eval_err = .Some(format_eval_error(err))
-                                .None
+                        let tag_dup: Option<str> = match opts.tag.clone() {
+                            .Some(t) if !t.is_empty() => {
+                                let existing = try { sakti_eval_sdk.EvalStore.find_run(t.clone())? }
+                                match existing {
+                                    .Ok(_) => .Some(format_eval_error(.DuplicateTag { tag: t })),
+                                    .Err(_) => .None,
+                                }
                             },
+                            _ => .None,
+                        }
+                        if tag_dup is .Some(msg) {
+                            eval_err = .Some(msg)
+                            .None
+                        } else {
+                            let res: Result<Vec<sakti_eval_sdk.CaseRollup>, sakti_eval_sdk.EvalError> = if opts.no_judge {
+                                provide { sakti_eval_sdk.NoopJudge } {
+                                    try { sakti_eval_sdk.run_live_matrix(run_id.clone(), suite, opts, meta)? }
+                                }
+                            } else {
+                                provide { sakti_evals.adapters.SaktiHostJudge(eff_judge, sakti_run_bin) } {
+                                    try { sakti_eval_sdk.run_live_matrix(run_id.clone(), suite, opts, meta)? }
+                                }
+                            }
+                            match res {
+                                .Ok(rollups) => .Some(rollups),
+                                .Err(err) => {
+                                    eval_err = .Some(format_eval_error(err))
+                                    .None
+                                },
+                            }
                         }
                     }
                 }
