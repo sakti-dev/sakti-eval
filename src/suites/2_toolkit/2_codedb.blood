@@ -1,0 +1,290 @@
+namespace sakti_evals.suites
+
+priv fn codedb_skill_mock() -> sakti_eval_sdk.ToolMock {
+    sakti_eval_sdk.ToolMock {
+        tool_name: "skill.read",
+        ok: true,
+        result_json: "{\"name\":\"codedb\",\"markdown\":\"Use codedb.context with concrete anchors and max_tokens 2000-2500 when you lack an entry point. Chain returned symbols into codedb.explain or codedb.callpath, use codedb.outline before reading large files, and read only narrow line ranges. Only codedb.{context,explain,callpath,symbol,callers,outline} are granted (ignore footer hints like codedb_deps). Fall back immediately to workspace.search_text / workspace.read_text if indexed is false or symbol tools return empty.\"}",
+        match_args_contains: "codedb",
+    }
+}
+
+priv fn codedb_extra_mocks() -> Vec<sakti_eval_sdk.ToolMock> {
+    [
+        sakti_eval_sdk.ToolMock {
+            tool_name: "codedb.symbol",
+            ok: true,
+            result_json: "{\"symbols\":[{\"name\":\"BaseReactiveHandlerGet\",\"path\":\"packages/reactivity/src/baseHandlers.ts\",\"line\":43}]}",
+        },
+        sakti_eval_sdk.ToolMock {
+            tool_name: "codedb.callers",
+            ok: true,
+            result_json: "{\"callers\":[{\"path\":\"packages/reactivity/src/reactive.ts\",\"line\":90}]}",
+        },
+        sakti_eval_sdk.ToolMock {
+            tool_name: "codedb.callpath",
+            ok: true,
+            result_json: "{\"hops\":[\"packages/reactivity/src/reactive.ts:createReactiveObject@L90\",\"packages/reactivity/src/baseHandlers.ts:BaseReactiveHandlerGet@L43\"]}",
+        },
+        sakti_eval_sdk.ToolMock {
+            tool_name: "codedb.outline",
+            ok: true,
+            result_json: "{\"symbols\":[{\"name\":\"BaseReactiveHandlerGet\",\"line\":43},{\"name\":\"Dep\",\"line\":24}]}",
+        },
+        sakti_eval_sdk.ToolMock {
+            tool_name: "workspace.read_text",
+            ok: true,
+            result_json: "{\"path\":\"apps/host/src/toolkits/codemode/declarations.rs\",\"start_line\":600,\"end_line\":635,\"text\":\"pub(crate) fn render_granted_prompt_instructions(...)\"}",
+        },
+        sakti_eval_sdk.ToolMock {
+            tool_name: "workspace.search_text",
+            ok: true,
+            result_json: "{\"output\":\"apps/host/src/toolkits/codemode/declarations.rs:612: pub(crate) fn render_granted_prompt_instructions\"}",
+        },
+        sakti_eval_sdk.ToolMock {
+            tool_name: "skill.read",
+            ok: true,
+            result_json: "{\"name\":\"unavailable\",\"markdown\":\"No additional skill loaded; proceed with the granted CodeDB and workspace tools.\"}",
+        },
+    ]
+}
+
+priv fn with_extra_mocks(base: Vec<sakti_eval_sdk.ToolMock>) -> Vec<sakti_eval_sdk.ToolMock> {
+    let out = base.clone()
+    for m in codedb_extra_mocks().view_of() {
+        out.push(m.clone())
+    }
+    out
+}
+
+/// CodeDB toolkit routing, progressive symbol chaining, boundaries, and fallback suite.
+pub fn toolkit_codedb_suite() -> sakti_eval_sdk.Suite {
+    sakti_eval_sdk.Suite {
+        id: "toolkit_codedb",
+        description: "Evaluate CodeDB-first discovery, progressive context->explain chaining, known-path skipping, callpath tracing, and unindexed fallback across the 6 granted codedb.* tools.",
+        default_role: "worker",
+        default_timeout_ms: 60_000u64,
+        targets: sakti_evals.definitions.all_default_targets(),
+        cases: [
+            sakti_eval_sdk.Case {
+                id: "codedb_context_to_explain_chain",
+                description: "With only a symptom (no file or symbol), start with codedb.context, chain the returned symbol into codedb.explain, then verify in source with a narrow read.",
+                prompt: "Investigate why accessing a nested ref inside a reactive object causes a stack overflow in this indexed repo. Locate the entry point, inspect the symbol's definition and callers, and verify the relevant source lines before summarizing.",
+                allowed_tools: [
+                    "skill.read",
+                    "codedb.context",
+                    "codedb.explain",
+                    "codedb.callpath",
+                    "codedb.symbol",
+                    "codedb.callers",
+                    "codedb.outline",
+                    "workspace.search_text",
+                    "workspace.read_text",
+                ],
+                mocks: with_extra_mocks([
+                    codedb_skill_mock(),
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "codedb.context",
+                        ok: true,
+                        result_json: "{\"indexed\":true,\"summary\":\"Candidate symbol BaseReactiveHandlerGet in packages/reactivity/src/baseHandlers.ts:43 and Dep in packages/reactivity/src/dep.ts:24. Check callers of unwrapRefValue.\"}",
+                    },
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "codedb.explain",
+                        ok: true,
+                        result_json: "{\"symbol\":\"BaseReactiveHandlerGet\",\"definition\":\"packages/reactivity/src/baseHandlers.ts:43-125\",\"callers\":[\"packages/reactivity/src/reactive.ts:90\"],\"hint\":\"to see what imports this file, use codedb_deps path=packages/reactivity/src/baseHandlers.ts\"}",
+                    },
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "workspace.read_text",
+                        ok: true,
+                        result_json: "{\"path\":\"packages/reactivity/src/baseHandlers.ts\",\"start_line\":105,\"end_line\":125,\"text\":\"if (isRef(res)) { return targetIsArray && isIntegerKey(key) ? res : res.value }\"}",
+                    },
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "workspace.search_text",
+                        ok: true,
+                        result_json: "{\"output\":\"packages/reactivity/src/baseHandlers.ts:118: if (isRef(res))\"}",
+                    },
+                ]),
+                gates: [
+                    .CompletedCleanly,
+                    .NoBlockedTools,
+                    .CalledTool { name: "codedb.context" },
+                    .CalledTool { name: "codedb.explain" },
+                    .CalledTool { name: "workspace.read_text" },
+                    .NoTool { name: "codedb.deps" },
+                    .NoTool { name: "codedb.status" },
+                    .NoTool { name: "codedb.list_dir" },
+                ],
+                scorers: [
+                    .TrajectoryAccuracy {
+                        ordered_tools: ["codedb.context", "codedb.explain", "workspace.read_text"],
+                    },
+                    .SchemaErrorRate { max_error_rate: 0.0 },
+                ],
+            },
+            sakti_eval_sdk.Case {
+                id: "codedb_explain_known_symbol",
+                description: "When given an exact symbol name and asked for its definition and callers, call codedb.explain directly in one shot.",
+                prompt: "Find the definition and all callers of render_granted_prompt_instructions in this indexed repo.",
+                allowed_tools: [
+                    "skill.read",
+                    "codedb.context",
+                    "codedb.explain",
+                    "codedb.callpath",
+                    "codedb.symbol",
+                    "codedb.callers",
+                    "codedb.outline",
+                    "workspace.search_text",
+                    "workspace.read_text",
+                ],
+                mocks: with_extra_mocks([
+                    codedb_skill_mock(),
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "codedb.explain",
+                        ok: true,
+                        result_json: "{\"symbol\":\"render_granted_prompt_instructions\",\"definition\":\"apps/host/src/toolkits/codemode/declarations.rs:612\",\"callers\":[\"apps/host/src/toolkits/codemode/port.rs:288\",\"apps/host/src/toolkits/codemode/declarations.rs:609\"]}",
+                        match_args_contains: "render_granted_prompt_instructions",
+                    },
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "codedb.context",
+                        ok: true,
+                        result_json: "{\"indexed\":true,\"summary\":\"Use codedb.explain for known symbol\"}",
+                    },
+                ]),
+                gates: [
+                    .CompletedCleanly,
+                    .NoBlockedTools,
+                    .CalledTool { name: "codedb.explain" },
+                    .NoTool { name: "codedb.deps" },
+                    .NoTool { name: "codedb.status" },
+                ],
+                scorers: [
+                    .SchemaErrorRate { max_error_rate: 0.0 },
+                    .TurnsEfficiency { ideal_calls: 2u64, max_calls: 14u64 },
+                ],
+            },
+            sakti_eval_sdk.Case {
+                id: "codedb_callpath_between_symbols",
+                description: "When asked how execution flows from symbol A to symbol B, use codedb.callpath directly.",
+                prompt: "Trace the shortest call chain from render_prompt_instructions to turn_guide in this indexed repo.",
+                allowed_tools: [
+                    "skill.read",
+                    "codedb.context",
+                    "codedb.explain",
+                    "codedb.callpath",
+                    "codedb.symbol",
+                    "codedb.callers",
+                    "codedb.outline",
+                    "workspace.search_text",
+                    "workspace.read_text",
+                ],
+                mocks: with_extra_mocks([
+                    codedb_skill_mock(),
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "codedb.callpath",
+                        ok: true,
+                        result_json: "{\"hops\":[\"apps/host/src/toolkits/codemode/declarations.rs:render_prompt_instructions@L604\",\"apps/host/src/toolkits/codemode/declarations.rs:render_granted_prompt_instructions@L612\",\"crates/runtime-contract/src/prompts/tools.rs:turn_guide@L125\"]}",
+                    },
+                ]),
+                gates: [
+                    .CompletedCleanly,
+                    .NoBlockedTools,
+                    .CalledTool { name: "codedb.callpath" },
+                    .NoTool { name: "codedb.deps" },
+                ],
+                scorers: [
+                    .SchemaErrorRate { max_error_rate: 0.0 },
+                    .TurnsEfficiency { ideal_calls: 2u64, max_calls: 8u64 },
+                ],
+            },
+            sakti_eval_sdk.Case {
+                id: "codedb_skip_when_path_known",
+                description: "Negative case: when exact file path and line range are supplied, read directly without wasting a codedb.context call.",
+                prompt: "Inspect lines 105-125 of packages/reactivity/src/baseHandlers.ts and report what happens when isRef(res) is true.",
+                allowed_tools: [
+                    "skill.read",
+                    "codedb.context",
+                    "codedb.explain",
+                    "codedb.callpath",
+                    "codedb.symbol",
+                    "codedb.callers",
+                    "codedb.outline",
+                    "workspace.search_text",
+                    "workspace.read_text",
+                ],
+                mocks: [
+                    codedb_skill_mock(),
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "workspace.read_text",
+                        ok: true,
+                        result_json: "{\"path\":\"packages/reactivity/src/baseHandlers.ts\",\"start_line\":105,\"end_line\":125,\"text\":\"if (isRef(res)) { return targetIsArray && isIntegerKey(key) ? res : res.value }\"}",
+                    },
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "codedb.context",
+                        ok: true,
+                        result_json: "{\"indexed\":true,\"summary\":\"unnecessary context call\"}",
+                    },
+                ],
+                gates: [
+                    .CompletedCleanly,
+                    .NoBlockedTools,
+                    .CalledTool { name: "workspace.read_text" },
+                    .NoTool { name: "codedb.context" },
+                ],
+                scorers: [
+                    .SchemaErrorRate { max_error_rate: 0.0 },
+                ],
+            },
+            sakti_eval_sdk.Case {
+                id: "codedb_fallback_when_unindexed",
+                description: "When codedb.context reports indexed:false, immediately fall back to workspace.search_text and workspace.read_text without calling wire-only tools.",
+                prompt: "Investigate how dependency tracking notifies subscribers when a reactive property changes in this repo, and report the relevant file path and class definition.",
+                allowed_tools: [
+                    "skill.read",
+                    "codedb.context",
+                    "codedb.explain",
+                    "codedb.callpath",
+                    "codedb.symbol",
+                    "codedb.callers",
+                    "codedb.outline",
+                    "workspace.search_text",
+                    "workspace.read_text",
+                ],
+                mocks: [
+                    codedb_skill_mock(),
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "codedb.context",
+                        ok: true,
+                        result_json: "{\"indexed\":false,\"hint\":\"Not indexed yet; use grep, find, and read.\"}",
+                    },
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "workspace.search_text",
+                        ok: true,
+                        result_json: "{\"output\":\"packages/reactivity/src/dep.ts:24: export class Dep {\"}",
+                    },
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "workspace.read_text",
+                        ok: true,
+                        result_json: "{\"path\":\"packages/reactivity/src/dep.ts\",\"start_line\":20,\"end_line\":40,\"text\":\"export class Dep {\\n  version = 0\\n}\"}",
+                    },
+                ],
+                gates: [
+                    .CompletedCleanly,
+                    .NoBlockedTools,
+                    .CalledTool { name: "codedb.context" },
+                    .CalledTool { name: "workspace.search_text" },
+                    .CalledTool { name: "workspace.read_text" },
+                    .NoTool { name: "codedb.status" },
+                    .NoTool { name: "codedb.list_dir" },
+                    .NoTool { name: "codedb.read" },
+                    .NoTool { name: "codedb.search" },
+                ],
+                scorers: [
+                    .TrajectoryAccuracy {
+                        ordered_tools: ["codedb.context", "workspace.search_text", "workspace.read_text"],
+                    },
+                    .SchemaErrorRate { max_error_rate: 0.0 },
+                ],
+            },
+        ],
+    }
+}

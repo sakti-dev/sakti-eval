@@ -7,9 +7,17 @@ Tests whether Code Mode `api()` / `tool_search` definitions guide models cleanly
 1. `1_toolkit_api.blood` (`--suite toolkit_api`):
    - `edit_tool`: discovers and invokes `workspace.read_text` then `workspace.edit_text`.
    - `search_before_edit_negative`: refuses undeclared tools (e.g. `bash`) outside the turn grant.
+2. `2_codedb.blood` (`--suite toolkit_codedb`):
+   - `codedb_context_to_explain_chain`: symptom-only query chains `codedb.context` → `codedb.explain` → narrow `workspace.read_text`.
+   - `codedb_explain_known_symbol`: exact symbol lookup uses 1-shot `codedb.explain`.
+   - `codedb_callpath_between_symbols`: A → B flow uses `codedb.callpath`.
+   - `codedb_skip_when_path_known`: exact file + line range reads directly without `codedb.context`.
+   - `codedb_fallback_when_unindexed`: falls back cleanly from `indexed: false` to `workspace.search_text` / `workspace.read_text`.
 
 ## Run
 
 ```sh
 sakti-eval run --suite toolkit_api --provider codex --model <model-slug> --tag toolkit-v0
+sakti-eval run --suite toolkit_codedb --provider codex --model <model-slug> --tag codedb-no-skill
+sakti-eval run --suite toolkit_codedb --skill-dir skills/codedb/v1 --provider codex --model <model-slug> --tag codedb-v1-skill
 ```
