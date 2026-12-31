@@ -129,22 +129,56 @@ priv fn looks_like_gutter_leak(args_json: str) -> bool {
     false
 }
 
+priv fn fixture_name_for_case(case_id: str) -> str {
+    if case_id.ends_with("_hashline") {
+        return case_id[0..(case_id.len() - 9u64)].clone()
+    }
+    if case_id.ends_with("_sloppy") {
+        return case_id[0..(case_id.len() - 7u64)].clone()
+    }
+    if case_id.ends_with("_edit") {
+        return case_id[0..(case_id.len() - 5u64)].clone()
+    }
+    if case_id.ends_with("_patch") {
+        return case_id[0..(case_id.len() - 6u64)].clone()
+    }
+    case_id.clone()
+}
+
 priv fn report_sandbox_outcome(
     case_id: str,
     expected_dir: str,
     actual_dir: str,
     trace: eval_trace.EvalTrace,
-) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let raw_reads: u64 = 0u64
+    let json_bypass: u64 = 0u64
     let gutter_leaks: u64 = 0u64
     let stale_tags: u64 = 0u64
     let parse_errors: u64 = 0u64
+    let edit_attempts: u64 = 0u64
+    let first_try_ok = false
+    let saw_edit = false
     for ev in trace.events.view_of() {
+        if ev is .CodeModeExec { script, .. } {
+            if script.contains("JSON.stringify") && script.contains("read(") {
+                json_bypass += 1u64
+            } else if script.contains(".content") && script.contains("read(") {
+                json_bypass += 1u64
+            }
+        }
         if ev is .ToolCallEvent { tool_name, args_json, output_preview, status, .. } {
             if tool_name == "read" && args_json.contains("\"raw\"") {
                 raw_reads += 1u64
             }
-            if tool_name == "edit" || tool_name == "apply_patch" {
+            if tool_name == "hashline_edit" || tool_name == "sloppy_edit" || tool_name == "edit" || tool_name == "apply_patch" {
+                edit_attempts += 1u64
+                if !saw_edit {
+                    saw_edit = true
+                    first_try_ok = status is .Ok
+                }
+            }
+            if tool_name == "edit" || tool_name == "apply_patch" || tool_name == "sloppy_edit" {
                 if looks_like_gutter_leak(args_json.clone()) {
                     gutter_leaks += 1u64
                 }
@@ -157,16 +191,23 @@ priv fn report_sandbox_outcome(
             }
         }
     }
+    let ft = if first_try_ok { "yes" } else { "no" }
+    let metrics = "first_try=${ft} edit_calls=${edit_attempts} raw_reads=${raw_reads} json_bypass=${json_bypass} gutter_leaks=${gutter_leaks} stale_tags=${stale_tags} parse_errors=${parse_errors}"
     if std.sys.Fs.exists(expected_dir.clone()) ?? false {
         match diff_dirs_exact(expected_dir, actual_dir) {
-            .None => std.sys.Stdio.eprintln("sandbox[${case_id}]: PASS (exact match) raw_reads=${raw_reads} gutter_leaks=${gutter_leaks} stale_tags=${stale_tags} parse_errors=${parse_errors}"),
+            .None => {
+                std.sys.Stdio.eprintln("sandbox[${case_id}]: PASS (exact match) ${metrics}")
+                true
+            },
             .Some(diff) => {
-                std.sys.Stdio.eprintln("sandbox[${case_id}]: FAIL raw_reads=${raw_reads} gutter_leaks=${gutter_leaks} stale_tags=${stale_tags} parse_errors=${parse_errors}")
+                std.sys.Stdio.eprintln("sandbox[${case_id}]: FAIL ${metrics}")
                 std.sys.Stdio.eprintln(diff)
+                false
             },
         }
     } else {
-        std.sys.Stdio.eprintln("sandbox[${case_id}]: DONE (no expected/) raw_reads=${raw_reads} gutter_leaks=${gutter_leaks} stale_tags=${stale_tags} parse_errors=${parse_errors}")
+        std.sys.Stdio.eprintln("sandbox[${case_id}]: DONE (no expected/) ${metrics}")
+        true
     }
 }
 
@@ -191,7 +232,8 @@ pub layer SaktiHostRunner(
         let sandbox_tmp: Option<str> = .None
         let sandbox_expected: Option<str> = .None
         if sandbox_fixtures_dir.clone() is .Some(froot) {
-            let init_dir = "${froot}/${case_item.id}/initial"
+            let fname = fixture_name_for_case(case_item.id.clone())
+            let init_dir = "${froot}/${fname}/initial"
             if std.sys.Fs.exists(init_dir.clone()) ?? false {
                 let nonce_uuid = std.Uuid.v4() catch {
                     std.os.Errno { .. } => fail .ExecutionFailed { message: "failed to generate sandbox nonce" },
@@ -201,7 +243,7 @@ pub layer SaktiHostRunner(
                     fail .ExecutionFailed { message: "failed to copy sandbox fixture for ${case_item.id}" }
                 }
                 sandbox_tmp = .Some(dst)
-                sandbox_expected = .Some("${froot}/${case_item.id}/expected")
+                sandbox_expected = .Some("${froot}/${fname}/expected")
             }
         }
         defer {
@@ -231,7 +273,11 @@ pub layer SaktiHostRunner(
             .Err(msg) => fail .ExecutionFailed { message: msg },
         }
         if sandbox_tmp.clone() is .Some(actual_dir) && sandbox_expected.clone() is .Some(exp_dir) {
-            report_sandbox_outcome(case_item.id.clone(), exp_dir, actual_dir, trace.clone())
+            if !report_sandbox_outcome(case_item.id.clone(), exp_dir, actual_dir, trace.clone()) {
+                if trace.termination is .Completed {
+                    trace.termination = .Error { code: "sandbox_mismatch" }
+                }
+            }
         }
         sakti_eval_sdk.TrialExecution {
             termination: eval_trace.termination_label(trace.termination.clone()),

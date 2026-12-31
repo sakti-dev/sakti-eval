@@ -234,7 +234,11 @@ pub fn main() -> u8 {
                 let eval_err: Option<str> = .None
                 let eff_sandbox_fixtures: Option<str> = match sandbox_fixtures_dir {
                     .Some(p) => .Some(p),
-                    .None => if suite.id == "toolkit_edit_modes" { .Some("fixtures/edit_modes") } else { .None },
+                    .None => match suite.id {
+                        "toolkit_edit_modes" => .Some("fixtures/edit_modes"),
+                        "toolkit_edit_hard" => .Some("fixtures/edit_hard"),
+                        _ => .None,
+                    },
                 }
                 let out: Option<Option<Vec<sakti_eval_sdk.CaseRollup>>> = try {
                     provide {

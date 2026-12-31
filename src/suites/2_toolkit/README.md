@@ -19,6 +19,12 @@ Tests whether Code Mode `api()` / `tool_search` definitions guide models cleanly
    - `edit_whitespace_fallback`: forced `edit` after default anchored `read` to measure gutter leaks and tab preservation (and whether `format: "raw"` is actually used).
    - `apply_patch_multi_file`: 2-file `apply_patch` after anchored `read`.
    - `edit_vs_workspace_disambiguation`: prefers `hashline_edit` when canonical trio and `workspace.*` are both granted.
+4. `4_edit_hard.blood` (`--suite toolkit_edit_hard`, real temp-dir sandbox via `fixtures/edit_hard/`):
+   - 12 head-to-head cases (4 hard scenarios × `hashline_edit` / `edit` / `apply_patch`):
+     - `dup_blocks_*`: 5 identical error blocks in one file; update only Gamma and Epsilon.
+     - `escaping_tabs_*`: regex literal + backslashes + mixed quotes + tabs + template literal.
+     - `far_apart_large_*`: 262-line repetitive file with 3 far-apart hunks.
+     - `multi_file_3_*`: 3 files with identical `validateTenant()` boilerplate.
 
 ## Run
 
@@ -27,4 +33,5 @@ sakti-eval run --suite toolkit_api --provider codex --model <model-slug> --tag t
 sakti-eval run --suite toolkit_codedb --provider codex --model <model-slug> --tag codedb-no-skill
 sakti-eval run --suite toolkit_codedb --skill-dir skills/codedb/v1 --provider codex --model <model-slug> --tag codedb-v1-skill
 sakti-eval run --suite toolkit_edit_modes --provider pi --model wireloop/glm-5.3-flash --no-timeout --no-judge --tag edit-modes-glm53
+sakti-eval run --suite toolkit_edit_hard --provider pi --model wireloop/glm-5.3-flash --no-timeout --no-judge --tag edit-hard-glm53
 ```

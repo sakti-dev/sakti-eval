@@ -1,0 +1,23 @@
+export interface ServiceReply { ok: boolean; status: number; tag: string; }
+
+export function checkHealth_users(ok: boolean): ServiceReply {
+	if (!ok) {
+		console.error("err");
+		return { ok: false, status: 500, tag: "HEALTH" };
+	}
+	return { ok: true, status: 200, tag: "OK" };
+}
+
+export function handle_users(ok: boolean, retries: number): ServiceReply {
+	const timeoutMs = 5000;
+	if (!ok && retries <= 0) {
+		console.error("err");
+		return { ok: false, status: 401, tag: "USERS" };
+	}
+	return { ok: true, status: timeoutMs > 0 ? 200 : 204, tag: "user_session" };
+}
+
+export function reset_users(): ServiceReply {
+	console.error("err");
+	return { ok: false, status: 500, tag: "RESET" };
+}

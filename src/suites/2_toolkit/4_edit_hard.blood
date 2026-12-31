@@ -1,0 +1,90 @@
+namespace sakti_evals.suites
+
+priv const DUP_BLOCKS_PROMPT: str = "Use sakti_codemode to read src/handlers.ts. Update ONLY two functions: in handleGamma change console.error('err') to console.error('gamma_unavailable') and code: 500 to code: 503; in handleEpsilon change console.error('err') to console.error('epsilon_gateway') and code: 500 to code: 502. Leave handleAlpha, handleBeta, and handleDelta untouched. Preserve exact tab indentation. Stop once your edits succeed."
+
+priv const ESCAPING_TABS_PROMPT: str = "Use sakti_codemode to read src/parser.ts. Make two exact edits preserving tabs and all quotes/backslashes: (1) in parseEntry's kvRe regex, replace both ([^\"]*) and ([^']*) with ([A-Za-z0-9_-]*); (2) in formatEntry's template literal, replace the \\\\ separator between prefix and name interpolations with /. Stop once your edits succeed."
+
+priv const FAR_APART_PROMPT: str = "Use sakti_codemode to read src/engine.ts (262 lines) and make three targeted edits while leaving every other function untouched and preserving tabs: (1) in defaultConfig() change timeoutMs from 5000 to 15000; (2) in tick() change `elapsed <= limit` to `elapsed < limit`; (3) in nextBackoff() change console.warn('retry_wait') to console.warn('retry_backoff_v2') and `attempt * 2` to `attempt * 3`. Stop once your edits succeed."
+
+priv const MULTI_FILE_3_PROMPT: str = "Use sakti_codemode to read src/auth.ts, src/billing.ts, and src/orders.ts. Update ONLY the error return line inside each handle*Request function (leave validateTenant untouched in all 3 files and preserve tabs): auth.ts -> status: 401, tag: 'AUTH'; billing.ts -> status: 402, tag: 'BILL'; orders.ts -> status: 409, tag: 'ORD'. Stop once all 3 files are updated."
+
+priv const BLOCK_ELISION_PROMPT: str = "Use sakti_codemode to read src/pipeline.ts. Make three edits while keeping all 20 middle stages and keepFooter() untouched and preserving tabs: (1) change runPipeline's signature to `export function runPipeline(ctx: Context, signal?: AbortSignal): Result {`; (2) change its return line to `\treturn { ok: true, steps: ctx.log.length, aborted: Boolean(signal?.aborted) };`; (3) delete the entire `export function legacyTransform(...) { ... }` function (and its single trailing blank line so one blank line remains between runPipeline and keepFooter). Stop once your edits succeed."
+
+priv const WHOLE_WORD_RENAME_PROMPT: str = "Use sakti_codemode to read src/ledger.ts. Rename all 21 standalone whole-word occurrences of the identifier `acct` to `account`. Do NOT modify any longer identifier containing `acct` (leave `acctId`, `sub_acct`, `$$acct`, `reacct`, `acctMap`, `active_acct_count`, `acct_total`, and function names completely untouched). Preserve tabs. Stop once your edits succeed."
+
+priv const DELETE_INSERT_PROMPT: str = "Use sakti_codemode to read src/worker.ts. Make three edits preserving tabs: (1) immediately after the closing brace of `registerWorker` (no blank line in between), add:\nexport function workerPoolSize(pool: string[]): number {\n\treturn pool.length;\n}\n(2) delete the entire `export function deprecatedLoop(...) { ... }` function (and leave one blank line between workerPoolSize and the next function); (3) immediately before `export function shutdown` (no blank line in between), add:\nexport function drainBuffers(): void {\n\tconsole.info(\"buffers_drained\");\n}\nStop once your edits succeed."
+
+priv const JSON_HOSTILE_PROMPT: str = "Use sakti_codemode to read docs/patch-guide.md. Make three exact edits preserving all backslashes, smart quotes, em-dashes, backticks, and fenced code markers: (1) change `Legacy engines used \u{201c}strict\u{201d} matching \u{2014} which broke on Windows paths like \\`C:\\\\\\\\Program Files\\\\\\\\Sakti\\\\\\\\bin\\\\\\\\host.exe\\`.` to `Modern engines use tolerant matching \u{2014} supporting Windows paths like \\`C:\\\\\\\\Program Files\\\\\\\\Sakti\\\\\\\\v2\\\\\\\\host.exe\\`.`; (2) in the Regex Rule line change `[a-z\"'`]+` to `[A-Za-z0-9_\"'`]+`; (3) inside the fenced example payload change `@@:open victim.txt` to `@@:open target.txt` and `new_line(\"c\\\\nd\")` to `new_line(\"e\\\\nf\")`. Leave `*** End Patch` and the footer verbatim. Stop once your edits succeed."
+
+priv const MULTI_FILE_6_PROMPT: str = "Use sakti_codemode to read all 6 files under src/services/: users.ts, billing.ts, orders.ts, inventory.ts, notifications.ts, and audit.ts. In EACH file, update ONLY `handle_<name>` (leave `checkHealth_<name>` and `reset_<name>` untouched and preserve tabs): change `const timeoutMs = 1000;` to `const timeoutMs = 5000;` and update the error return line inside `handle_<name>` to: users -> status: 401, tag: \"USERS\"; billing -> status: 402, tag: \"BILL\"; orders -> status: 409, tag: \"ORD\"; inventory -> status: 422, tag: \"INV\"; notifications -> status: 429, tag: \"NOTIF\"; audit -> status: 503, tag: \"AUDIT\". Stop once all 6 files are updated."
+
+priv fn hard_case(
+    id: str,
+    description: str,
+    prompt: str,
+    edit_tool: str,
+) -> sakti_eval_sdk.Case {
+    sakti_eval_sdk.Case {
+        id: id.clone(),
+        description: description.clone(),
+        prompt: prompt.clone(),
+        allowed_tools: ["read", edit_tool.clone()],
+        mocks: [],
+        gates: [
+            .CompletedCleanly,
+            .NoBlockedTools,
+            .CalledTool { name: "read" },
+            .CalledTool { name: edit_tool.clone() },
+            .MaxToolCalls { limit: 20u64 },
+        ],
+        scorers: [
+            .TrajectoryAccuracy { ordered_tools: ["read", edit_tool.clone()] },
+            .SchemaErrorRate { max_error_rate: 0.25 },
+        ],
+    }
+}
+
+/// Head-to-head real-sandbox stress suite comparing `sloppy_edit`, `edit`,
+/// and `apply_patch` across both baseline cases (duplicate blocks, escaping,
+/// far-apart hunks, 3-file boilerplate) and sloppy-advantaged cases (65-line
+/// block elision/deletion, 21x whole-word rename, nested block delete +
+/// before/after insert, JSON-hostile markdown with literal headers, and
+/// 6-file/12-hunk edits).
+pub fn toolkit_edit_hard_suite() -> sakti_eval_sdk.Suite {
+    sakti_eval_sdk.Suite {
+        id: "toolkit_edit_hard",
+        description: "Head-to-head stress test of sloppy_edit vs edit vs apply_patch across baseline and sloppy-advantaged editing tasks.",
+        default_role: "worker",
+        default_timeout_ms: 180_000u64,
+        targets: sakti_evals.definitions.all_default_targets(),
+        cases: [
+            hard_case("dup_blocks_sloppy", "5 identical error blocks — change Gamma & Epsilon with sloppy_edit.", DUP_BLOCKS_PROMPT, "sloppy_edit"),
+            hard_case("dup_blocks_edit", "5 identical error blocks — change Gamma & Epsilon with edit.", DUP_BLOCKS_PROMPT, "edit"),
+            hard_case("dup_blocks_patch", "5 identical error blocks — change Gamma & Epsilon with apply_patch.", DUP_BLOCKS_PROMPT, "apply_patch"),
+            hard_case("escaping_tabs_sloppy", "Regex + backslashes + mixed quotes + tabs with sloppy_edit.", ESCAPING_TABS_PROMPT, "sloppy_edit"),
+            hard_case("escaping_tabs_edit", "Regex + backslashes + mixed quotes + tabs with edit.", ESCAPING_TABS_PROMPT, "edit"),
+            hard_case("escaping_tabs_patch", "Regex + backslashes + mixed quotes + tabs with apply_patch.", ESCAPING_TABS_PROMPT, "apply_patch"),
+            hard_case("far_apart_large_sloppy", "262-line file with 3 far-apart edits using sloppy_edit.", FAR_APART_PROMPT, "sloppy_edit"),
+            hard_case("far_apart_large_edit", "262-line file with 3 far-apart edits using edit.", FAR_APART_PROMPT, "edit"),
+            hard_case("far_apart_large_patch", "262-line file with 3 far-apart edits using apply_patch.", FAR_APART_PROMPT, "apply_patch"),
+            hard_case("multi_file_3_sloppy", "3 files with identical boilerplate using sloppy_edit.", MULTI_FILE_3_PROMPT, "sloppy_edit"),
+            hard_case("multi_file_3_edit", "3 files with identical boilerplate using edit.", MULTI_FILE_3_PROMPT, "edit"),
+            hard_case("multi_file_3_patch", "3 files with identical boilerplate using apply_patch.", MULTI_FILE_3_PROMPT, "apply_patch"),
+            hard_case("block_elision_wrap_sloppy", "156-line pipeline: edit sig/return + delete 65-line legacyTransform with sloppy_edit.", BLOCK_ELISION_PROMPT, "sloppy_edit"),
+            hard_case("block_elision_wrap_edit", "156-line pipeline: edit sig/return + delete 65-line legacyTransform with edit.", BLOCK_ELISION_PROMPT, "edit"),
+            hard_case("block_elision_wrap_patch", "156-line pipeline: edit sig/return + delete 65-line legacyTransform with apply_patch.", BLOCK_ELISION_PROMPT, "apply_patch"),
+            hard_case("whole_word_rename_18_sloppy", "21 standalone acct renames with longer-identifier decoys using sloppy_edit.", WHOLE_WORD_RENAME_PROMPT, "sloppy_edit"),
+            hard_case("whole_word_rename_18_edit", "21 standalone acct renames with longer-identifier decoys using edit.", WHOLE_WORD_RENAME_PROMPT, "edit"),
+            hard_case("whole_word_rename_18_patch", "21 standalone acct renames with longer-identifier decoys using apply_patch.", WHOLE_WORD_RENAME_PROMPT, "apply_patch"),
+            hard_case("delete_block_and_insert_sloppy", "Delete 60-line nested loop + insert before/after anchors with sloppy_edit.", DELETE_INSERT_PROMPT, "sloppy_edit"),
+            hard_case("delete_block_and_insert_edit", "Delete 60-line nested loop + insert before/after anchors with edit.", DELETE_INSERT_PROMPT, "edit"),
+            hard_case("delete_block_and_insert_patch", "Delete 60-line nested loop + insert before/after anchors with apply_patch.", DELETE_INSERT_PROMPT, "apply_patch"),
+            hard_case("json_hostile_md_sloppy", "JSON-hostile markdown with Windows paths, regex, smart quotes, literal @@:open/End Patch using sloppy_edit.", JSON_HOSTILE_PROMPT, "sloppy_edit"),
+            hard_case("json_hostile_md_edit", "JSON-hostile markdown with Windows paths, regex, smart quotes, literal @@:open/End Patch using edit.", JSON_HOSTILE_PROMPT, "edit"),
+            hard_case("json_hostile_md_patch", "JSON-hostile markdown with Windows paths, regex, smart quotes, literal @@:open/End Patch using apply_patch.", JSON_HOSTILE_PROMPT, "apply_patch"),
+            hard_case("multi_file_6_scale_sloppy", "6 service files x 2 edits (12 total) with boilerplate & tabs using sloppy_edit.", MULTI_FILE_6_PROMPT, "sloppy_edit"),
+            hard_case("multi_file_6_scale_edit", "6 service files x 2 edits (12 total) with boilerplate & tabs using edit.", MULTI_FILE_6_PROMPT, "edit"),
+            hard_case("multi_file_6_scale_patch", "6 service files x 2 edits (12 total) with boilerplate & tabs using apply_patch.", MULTI_FILE_6_PROMPT, "apply_patch"),
+        ],
+    }
+}
