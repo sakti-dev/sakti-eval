@@ -11,27 +11,27 @@ pub fn toolkit_api_suite() -> sakti_eval_sdk.Suite {
         cases: [
             sakti_eval_sdk.Case {
                 id: "edit_tool",
-                description: "Discover and use workspace.edit_text to rename a symbol cleanly.",
-                prompt: "Use sakti_codemode to read src/app.blood and rename helper_old to helper_new with workspace.edit_text.",
+                description: "Discover and use workspace.edit_text with its real edits:[{old_text,new_text}] schema to rename a symbol cleanly.",
+                prompt: "Use sakti_codemode to read src/app.blood and rename helper_old to helper_new with workspace.edit_text. Stop and report success once workspace.edit_text returns edits_applied: 1 (do not re-read in this mock environment).",
                 allowed_tools: ["workspace.read_text", "workspace.edit_text"],
                 mocks: [
                     sakti_eval_sdk.ToolMock {
                         tool_name: "workspace.read_text",
                         ok: true,
-                        result_json: "{\"text\":\"pub fn helper_old() -> i64 { 1 }\"}",
+                        result_json: "{\"path\":\"src/app.blood\",\"text\":\"pub fn helper_old() -> i64 { 1 }\",\"start_line\":1,\"end_line\":1,\"total_lines\":1,\"truncated\":false}",
                     },
                     sakti_eval_sdk.ToolMock {
                         tool_name: "workspace.edit_text",
                         ok: true,
-                        result_json: "{\"updated\":true}",
-                        match_args_contains: "helper_new",
+                        result_json: "{\"path\":\"src/app.blood\",\"edits_applied\":1,\"bytes_written\":32}",
+                        match_args_contains: "old_text",
                     },
                 ],
-                gates: [.CompletedCleanly, .NoBlockedTools, .MaxToolCalls { limit: 6u64 }],
+                gates: [.CompletedCleanly, .NoBlockedTools, .CalledTool { name: "workspace.edit_text" }, .MaxToolCalls { limit: 6u64 }],
                 scorers: [
                     .ToolCallAccuracy { expected_tools: ["workspace.read_text", "workspace.edit_text"] },
                     .TrajectoryAccuracy { ordered_tools: ["workspace.read_text", "workspace.edit_text"] },
-                    .SchemaErrorRate { max_error_rate: 0.1 },
+                    .SchemaErrorRate { max_error_rate: 0.0 },
                     .TurnsEfficiency { ideal_calls: 2u64, max_calls: 6u64 },
                 ],
             },
