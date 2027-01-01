@@ -7,7 +7,7 @@ Package {
             name: "eval_trace"
             source: .Git {
                 url: "https://github.com/sakti-dev/sakti-ade.git"
-                rev: "c9f71b4cc058c06d1ee7aaf74785981a09401766"
+                rev: "f8c99371968c82a81879677c9032e2d362e8b057"
                 path: "packages/eval-trace"
             }
         }
@@ -15,15 +15,15 @@ Package {
             name: "sakti_eval_sdk"
             source: .Git {
                 url: "https://github.com/sakti-dev/sakti-ade.git"
-                rev: "c9f71b4cc058c06d1ee7aaf74785981a09401766"
+                rev: "f8c99371968c82a81879677c9032e2d362e8b057"
                 path: "packages/sakti-eval-sdk"
             }
             caps: [.Clock, .Fs, .Stdio, .Random]
         }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
-        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
     ]
     grants: [
-        Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }
+        Grant { source: .Blood, via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Random, .Stdio] }
     ]
 }
