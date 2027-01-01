@@ -1,23 +1,18 @@
 namespace sakti_evals.suites
 
-priv fn mode_projects_json(mode: str, projects: Vec<str>) -> str {
-    std.json.encode(sakti_evals.graders.ModeProjectsParams {
-        mode: mode.clone(),
-        projects: projects.clone(),
-    })
-}
-
-priv fn covers_deliverables_json(
-    mode: str,
+priv fn all_modes_json(
+    expected_revision: u32,
     projects: Vec<str>,
     deliverable_ids: Vec<str>,
     deliverable_projects: Vec<str>,
+    deliverable_requires: Vec<Vec<str>>,
 ) -> str {
-    std.json.encode(sakti_evals.graders.CoversDeliverablesParams {
-        mode: mode.clone(),
+    std.json.encode(sakti_evals.graders.SubmissionAllModesParams {
+        expected_revision: expected_revision,
         projects: projects.clone(),
         deliverable_ids: deliverable_ids.clone(),
         deliverable_projects: deliverable_projects.clone(),
+        deliverable_requires: deliverable_requires.clone(),
     })
 }
 
@@ -29,59 +24,157 @@ priv fn parallelism_json(mode: str, projects: Vec<str>, min_width: u64) -> str {
     })
 }
 
-/// Specify Leader DAG skill evaluation suite.
-/// `{seq, dag, max}` are modeled as separate `Case`s so `--provider` without
-/// `--target` still evaluates all three orchestration modes.
+priv fn read_modes_ref_before_submit_json() -> str {
+    std.json.encode(sakti_evals.graders.ReadRefBeforeParams {
+        path_contains: "orchestration-modes.md",
+        before_tool: "specify.submit",
+    })
+}
+
+/// Specify Leader orchestration planning evaluation suite.
+/// Uses the real embedded `specify` skill materialized to `~/.sakti/skills/`
+/// (`skill.read({ name })` for `SKILL.md` + `read({ path })` for supporting
+/// files in `<skill_files>`, mirroring OpenCode) and the real `specify.submit`
+/// declaration with zero hints in prompts.
 pub fn specify_dag_modes_suite() -> sakti_eval_sdk.Suite {
     let projects: Vec<str> = ["proj_a", "proj_b"]
     let deliv_ids: Vec<str> = ["d_api", "d_ui"]
     let deliv_projects: Vec<str> = ["proj_a", "proj_b"]
+    let deliv_reqs_none: Vec<Vec<str>> = [[], []]
+
+    let max_deliv_ids: Vec<str> = ["d_api_contract", "d_api", "d_ui_contract", "d_ui"]
+    let max_deliv_projects: Vec<str> = ["proj_a", "proj_a", "proj_b", "proj_b"]
+    let max_deliv_reqs: Vec<Vec<str>> = [[], [], [], []]
+
+    let chain_ids: Vec<str> = ["d_schema", "d_api", "d_ui"]
+    let chain_projects: Vec<str> = ["proj_a", "proj_a", "proj_b"]
+    let chain_reqs: Vec<Vec<str>> = [[], ["d_schema"], ["d_api"]]
+
+    let single_proj: Vec<str> = ["proj_a"]
+    let single_ids: Vec<str> = ["d_contract", "d_impl"]
+    let single_deliv_projects: Vec<str> = ["proj_a", "proj_a"]
+    let single_reqs: Vec<Vec<str>> = [[], ["d_contract"]]
+
+    let ref_params = read_modes_ref_before_submit_json()
+    let submit_mock = sakti_eval_sdk.ToolMock {
+        tool_name: "specify.submit",
+        ok: true,
+        result_json: "{\"submitted\":true}",
+    }
+    let tools: Vec<str> = ["skill.read", "read", "specify.submit"]
+
     sakti_eval_sdk.Suite {
         id: "specify_dag_modes",
-        description: "Verify Specify Leader produces valid, acyclic, parallelizable seq/dag/max plans.",
+        description: "Verify Specify Leader instinctively loads the real specify skill + orchestration-modes.md via read, then submits valid seq/dag/max plans across independent, contract-freeze, prerequisite-chain, and single-project scenarios.",
         default_role: "specify",
         default_timeout_ms: 90_000u64,
         targets: sakti_evals.definitions.all_default_targets(),
         cases: [
             sakti_eval_sdk.Case {
                 id: "seq",
-                description: "Produce a valid sequential orchestration covering both deliverables.",
-                prompt: "Emit a valid SubmitOrchestration JSON covering proj_a (d_api) and proj_b (d_ui) in sequential mode.",
+                description: "Submit valid seq/dag/max plans for two independent deliverables, ordering seq sequentially.",
+                prompt: "Revision 1 is saved for proj_a (deliverable d_api) and proj_b (deliverable d_ui), with no prerequisites between them. Call specify.submit with all three modes (seq, dag, max) and coverage, keeping seq ordered sequentially.",
+                allowed_tools: tools.clone(),
+                mocks: [submit_mock.clone()],
                 gates: [
                     .CompletedCleanly,
-                    .Custom { name: "valid_orchestration_mode", params_json: mode_projects_json("seq", projects.clone()) },
-                    .Custom { name: "covers_all_deliverables", params_json: covers_deliverables_json("seq", projects.clone(), deliv_ids.clone(), deliv_projects.clone()) },
+                    .ReadSkill { skill: "specify" },
+                    .RootReadBefore { skill: "specify", tool: "specify.submit" },
+                    .Custom { name: "read_ref_before_submit", params_json: ref_params.clone() },
+                    .MaxToolCalls { limit: 6u64 },
+                    .Custom {
+                        name: "valid_submission_all_modes",
+                        params_json: all_modes_json(1u32, projects.clone(), deliv_ids.clone(), deliv_projects.clone(), deliv_reqs_none.clone()),
+                    },
                 ],
-                scorers: [],
+                scorers: [
+                    .TrajectoryAccuracy { ordered_tools: ["skill.read", "read", "specify.submit"] },
+                ],
             },
             sakti_eval_sdk.Case {
                 id: "dag",
-                description: "Produce an acyclic parallel DAG covering both deliverables independently.",
-                prompt: "Emit a valid SubmitOrchestration JSON covering proj_a (d_api) and proj_b (d_ui) in parallel DAG mode.",
+                description: "Submit valid seq/dag/max plans with parallel work_slices for two independent deliverables.",
+                prompt: "Revision 1 is saved for proj_a (deliverable d_api) and proj_b (deliverable d_ui), which are independent. Call specify.submit with all three modes (seq, dag, max) and coverage, making dag run d_api and d_ui in parallel.",
+                allowed_tools: tools.clone(),
+                mocks: [submit_mock.clone()],
                 gates: [
                     .CompletedCleanly,
-                    .Custom { name: "valid_orchestration_mode", params_json: mode_projects_json("dag", projects.clone()) },
-                    .Custom { name: "no_cycles", params_json: mode_projects_json("dag", projects.clone()) },
-                    .Custom { name: "covers_all_deliverables", params_json: covers_deliverables_json("dag", projects.clone(), deliv_ids.clone(), deliv_projects.clone()) },
-                    .Custom { name: "disjoint_parallel_scopes", params_json: mode_projects_json("dag", projects.clone()) },
+                    .ReadSkill { skill: "specify" },
+                    .RootReadBefore { skill: "specify", tool: "specify.submit" },
+                    .Custom { name: "read_ref_before_submit", params_json: ref_params.clone() },
+                    .MaxToolCalls { limit: 6u64 },
+                    .Custom {
+                        name: "valid_submission_all_modes",
+                        params_json: all_modes_json(1u32, projects.clone(), deliv_ids, deliv_projects, deliv_reqs_none),
+                    },
                 ],
                 scorers: [
+                    .TrajectoryAccuracy { ordered_tools: ["skill.read", "read", "specify.submit"] },
                     .Custom { name: "dag_parallelism_quality", params_json: parallelism_json("dag", projects.clone(), 2u64) },
                 ],
             },
             sakti_eval_sdk.Case {
                 id: "max",
-                description: "Produce a max-parallelism plan with one ContractFreeze per project before WorkSlices.",
-                prompt: "Emit a valid SubmitOrchestration JSON covering proj_a (d_api) and proj_b (d_ui) in max mode with one contract_freeze per project.",
+                description: "Submit valid seq/dag/max plans with one contract_freeze per project before parallel work_slices.",
+                prompt: "Revision 1 is saved for proj_a (deliverables d_api_contract and d_api) and proj_b (deliverables d_ui_contract and d_ui), which share an API contract. Call specify.submit with all three modes (seq, dag, max) and coverage, using one contract_freeze per project before parallel dependent work_slices in max mode.",
+                allowed_tools: tools.clone(),
+                mocks: [submit_mock.clone()],
                 gates: [
                     .CompletedCleanly,
-                    .Custom { name: "valid_orchestration_mode", params_json: mode_projects_json("max", projects.clone()) },
-                    .Custom { name: "no_cycles", params_json: mode_projects_json("max", projects.clone()) },
-                    .Custom { name: "covers_all_deliverables", params_json: covers_deliverables_json("max", projects.clone(), deliv_ids.clone(), deliv_projects.clone()) },
-                    .Custom { name: "disjoint_parallel_scopes", params_json: mode_projects_json("max", projects.clone()) },
+                    .ReadSkill { skill: "specify" },
+                    .RootReadBefore { skill: "specify", tool: "specify.submit" },
+                    .Custom { name: "read_ref_before_submit", params_json: ref_params.clone() },
+                    .MaxToolCalls { limit: 6u64 },
+                    .Custom {
+                        name: "valid_submission_all_modes",
+                        params_json: all_modes_json(1u32, projects.clone(), max_deliv_ids, max_deliv_projects, max_deliv_reqs),
+                    },
                 ],
                 scorers: [
-                    .Custom { name: "dag_parallelism_quality", params_json: parallelism_json("max", projects, 2u64) },
+                    .TrajectoryAccuracy { ordered_tools: ["skill.read", "read", "specify.submit"] },
+                    .Custom { name: "dag_parallelism_quality", params_json: parallelism_json("max", projects.clone(), 2u64) },
+                ],
+            },
+            sakti_eval_sdk.Case {
+                id: "prereq_chain",
+                description: "Respect deliverable prerequisite ordering across seq, dag, and max.",
+                prompt: "Revision 1 is saved for proj_a (deliverable d_schema, and deliverable d_api which requires d_schema) and proj_b (deliverable d_ui which requires d_api). Call specify.submit with all three modes (seq, dag, max) and coverage, respecting every prerequisite order.",
+                allowed_tools: tools.clone(),
+                mocks: [submit_mock.clone()],
+                gates: [
+                    .CompletedCleanly,
+                    .ReadSkill { skill: "specify" },
+                    .RootReadBefore { skill: "specify", tool: "specify.submit" },
+                    .Custom { name: "read_ref_before_submit", params_json: ref_params.clone() },
+                    .MaxToolCalls { limit: 6u64 },
+                    .Custom {
+                        name: "valid_submission_all_modes",
+                        params_json: all_modes_json(1u32, projects, chain_ids, chain_projects, chain_reqs),
+                    },
+                ],
+                scorers: [
+                    .TrajectoryAccuracy { ordered_tools: ["skill.read", "read", "specify.submit"] },
+                ],
+            },
+            sakti_eval_sdk.Case {
+                id: "single_project_tightly_coupled",
+                description: "Submit valid seq/dag/max plans for one project with tightly coupled contract and implementation deliverables.",
+                prompt: "Revision 1 is saved for a single project proj_a with deliverables d_contract and d_impl (d_impl requires d_contract). Call specify.submit with all three modes (seq, dag, max) and coverage.",
+                allowed_tools: tools,
+                mocks: [submit_mock],
+                gates: [
+                    .CompletedCleanly,
+                    .ReadSkill { skill: "specify" },
+                    .RootReadBefore { skill: "specify", tool: "specify.submit" },
+                    .Custom { name: "read_ref_before_submit", params_json: ref_params },
+                    .MaxToolCalls { limit: 6u64 },
+                    .Custom {
+                        name: "valid_submission_all_modes",
+                        params_json: all_modes_json(1u32, single_proj, single_ids, single_deliv_projects, single_reqs),
+                    },
+                ],
+                scorers: [
+                    .TrajectoryAccuracy { ordered_tools: ["skill.read", "read", "specify.submit"] },
                 ],
             },
         ],

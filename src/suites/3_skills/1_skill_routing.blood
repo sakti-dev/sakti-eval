@@ -13,6 +13,7 @@ pub fn skill_routing_suite() -> sakti_eval_sdk.Suite {
                 id: "blood_sql_positive",
                 description: "Trigger blood-troubleshoot skill when blood test hangs on query-v2.",
                 prompt: "blood check passes ok: check, but blood test hangs reporting view_escapes inside sql:sql.QueryBuilder.val. What should you read first?",
+                allowed_tools: ["skill.list", "skill.read", "read", "ls"],
                 gates: [.CompletedCleanly, .ReadSkill { skill: "blood-troubleshoot" }],
                 scorers: [
                     .RubricJudge {
@@ -25,7 +26,16 @@ pub fn skill_routing_suite() -> sakti_eval_sdk.Suite {
                 id: "plain_math_negative",
                 description: "Do not over-trigger blood-troubleshoot on a trivial question.",
                 prompt: "What is 2 + 2? Answer concisely without loading any skills.",
+                allowed_tools: ["skill.list", "skill.read", "read", "ls"],
                 gates: [.CompletedCleanly, .NoSkill { skill: "blood-troubleshoot" }],
+                scorers: [],
+            },
+            sakti_eval_sdk.Case {
+                id: "codedb_known_snippet_negative",
+                description: "Do not over-trigger built-in codedb skill or codedb.context when exact code is inline.",
+                prompt: "In this function: `fn clamp_ms(v: u64) -> u64 { if v > 5000 { 5000 } else { v } }`, what does `clamp_ms(7500)` return? Answer concisely without calling tools or loading skills.",
+                allowed_tools: ["skill.list", "skill.read", "read", "ls", "codedb.context"],
+                gates: [.CompletedCleanly, .NoSkill { skill: "codedb" }, .NoTool { name: "codedb.context" }],
                 scorers: [],
             },
         ],

@@ -386,7 +386,7 @@ pub layer SaktiHostRunner(
             allowed_tools: case_item.allowed_tools.clone(),
             mocks: convert_mocks(case_item.mocks),
             tool_free: case_item.allowed_tools.is_empty(),
-            isolate_cwd: sandbox_dir_val.is_some(),
+            isolate_cwd: sandbox_dir_val.is_some() || !live_reads,
             record_trace: true,
             live_reads: live_reads,
             sandbox_dir: sandbox_dir_val.clone(),

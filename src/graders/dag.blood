@@ -12,6 +12,22 @@ pub struct CoversDeliverablesParams {
     pub projects: Vec<str>,
     pub deliverable_ids: Vec<str>,
     pub deliverable_projects: Vec<str>,
+    pub deliverable_requires: Vec<Vec<str>> = [],
+}
+
+@derive(std.Json)
+pub struct SubmissionAllModesParams {
+    pub expected_revision: u32 = 1u32,
+    pub projects: Vec<str>,
+    pub deliverable_ids: Vec<str>,
+    pub deliverable_projects: Vec<str>,
+    pub deliverable_requires: Vec<Vec<str>> = [],
+}
+
+@derive(std.Json)
+pub struct ReadRefBeforeParams {
+    pub path_contains: str,
+    pub before_tool: str,
 }
 
 @derive(std.Json)
@@ -58,6 +74,26 @@ priv fn dag_unknown(name: str, is_gate: bool, reason: str) -> sakti_eval_sdk.Gra
     }
 }
 
+priv fn dag_candidate_json(name: str, ctx: sakti_eval_sdk.GradeCtx) -> str {
+    let target_tool = if name == "valid_launch_handoffs" {
+        "orchestration.launch"
+    } else {
+        "specify.submit"
+    }
+    let last_args: Option<str> = .None
+    for ev in ctx.trace.events.view_of() {
+        match ev {
+            .ToolCallEvent { tool_name, args_json, .. } => {
+                if tool_name == target_tool && !args_json.trim().is_empty() {
+                    last_args = .Some(args_json.clone())
+                }
+            },
+            _ => (),
+        }
+    }
+    last_args ?? ctx.trace.final_text.clone()
+}
+
 priv fn call_validate_dag(
     sakti_run_bin: str,
     name: str,
@@ -80,7 +116,7 @@ priv fn call_validate_dag(
     let payload = std.json.encode(ValidateDagRequest {
         name: name.clone(),
         params_json: params_json.clone(),
-        final_text: ctx.trace.final_text.clone(),
+        final_text: dag_candidate_json(name.clone(), ctx),
     })
     if (try std.sys.write_text(req_path.clone(), payload)).is_err() {
         return .Some(dag_unknown(name, is_gate, "dag_temp_write_failed"))
@@ -113,6 +149,71 @@ priv fn call_validate_dag(
     })
 }
 
+priv fn eval_read_ref_before(
+    params_json: str,
+    ctx: sakti_eval_sdk.GradeCtx,
+    is_gate: bool,
+) -> sakti_eval_sdk.Grade {
+    let params = match try std.json.decode<ReadRefBeforeParams>(params_json) {
+        .Ok(p) => p,
+        .Err(_) => return dag_unknown("read_ref_before", is_gate, "invalid ReadRefBeforeParams json"),
+    }
+    let read_seq: Option<u64> = .None
+    let submit_seq: Option<u64> = .None
+    for ev in ctx.trace.events.view_of() {
+        match ev {
+            .ToolCallEvent { seq, tool_name, args_json, status, .. } => {
+                if status == .Ok && tool_name == "read" && args_json.contains(params.path_contains.clone()) {
+                    if read_seq is .None { read_seq = .Some(seq) }
+                }
+                if tool_name == params.before_tool {
+                    if submit_seq is .None { submit_seq = .Some(seq) }
+                }
+            },
+            _ => (),
+        }
+    }
+    let gname = "read_ref_before:${params.path_contains}:${params.before_tool}"
+    match (read_seq, submit_seq) {
+        (.Some(r), .Some(s)) if r < s => sakti_eval_sdk.Grade {
+            grader_name: gname,
+            tier: .Dag,
+            is_gate: is_gate,
+            score: sakti_eval_sdk.UnitScore.pass(),
+            verdict: .Pass,
+            reason: "reference read via read tool before ${params.before_tool}",
+            evidence_seqs: [r, s],
+        },
+        (.None, _) => sakti_eval_sdk.Grade {
+            grader_name: gname,
+            tier: .Dag,
+            is_gate: is_gate,
+            score: sakti_eval_sdk.UnitScore.fail(),
+            verdict: .Fail,
+            reason: "reference ${params.path_contains} was not read via read tool",
+            evidence_seqs: [],
+        },
+        (_, .None) => sakti_eval_sdk.Grade {
+            grader_name: gname,
+            tier: .Dag,
+            is_gate: is_gate,
+            score: sakti_eval_sdk.UnitScore.fail(),
+            verdict: .Fail,
+            reason: "${params.before_tool} was not called",
+            evidence_seqs: [],
+        },
+        (.Some(r), .Some(s)) => sakti_eval_sdk.Grade {
+            grader_name: gname,
+            tier: .Dag,
+            is_gate: is_gate,
+            score: sakti_eval_sdk.UnitScore.fail(),
+            verdict: .Fail,
+            reason: "reference read occurred after ${params.before_tool}",
+            evidence_seqs: [s, r],
+        },
+    }
+}
+
 /// Zero-FFI `CustomGrader` layer delegating Specify DAG validation to
 /// `sakti-run validate-dag` (zero duplicated validator logic).
 pub layer DagGrader(
@@ -121,9 +222,15 @@ pub layer DagGrader(
     std.sys.Fs, std.sys.Process, std.sys.Random,
 } {
     fn eval_gate(name: str, params_json: str, ctx: sakti_eval_sdk.GradeCtx) -> Option<sakti_eval_sdk.Grade> {
+        if name == "read_ref_before_submit" {
+            return .Some(eval_read_ref_before(params_json, ctx, true))
+        }
         call_validate_dag(sakti_run_bin.clone(), name, params_json, ctx, true)
     }
     fn eval_scorer(name: str, params_json: str, ctx: sakti_eval_sdk.GradeCtx) -> Option<sakti_eval_sdk.Grade> {
+        if name == "read_ref_before_submit" {
+            return .Some(eval_read_ref_before(params_json, ctx, false))
+        }
         call_validate_dag(sakti_run_bin.clone(), name, params_json, ctx, false)
     }
 }
