@@ -1,15 +1,6 @@
 namespace sakti_evals.suites
 
-priv fn specify_skill_mock() -> sakti_eval_sdk.ToolMock {
-    sakti_eval_sdk.ToolMock {
-        tool_name: "skill.read",
-        ok: true,
-        result_json: "{\"name\":\"specify\",\"markdown\":\"Read the specify skill first. Do not edit implementation source code, tests, or build config during Specify. Reuse complete Captain exploration without redundant Explore calls; spawn subagent.run Explore only to fill concrete gaps. Call specify.propose grounded on observed file paths with deliverables, acceptance criteria, and a verification_check.\"}",
-        match_args_contains: "specify",
-    }
-}
-
-/// Focused Slice 1 suite for `specify.propose` + reading the `specify` skill
+/// Focused Slice 1 suite for `specify.propose` + the built-in `specify` skill
 /// + Captain exploration handoff, grounded on real TypeScript fixture
 /// `fixtures/multi-swe-bench/vuejs__core-11694.json` (vuejs/core PR #11694,
 /// issue #11696: ref nested in reactive causes "Maximum call stack size exceeded",
@@ -31,7 +22,6 @@ pub fn specify_propose_suite() -> sakti_eval_sdk.Suite {
                 prompt: "Fixture: vuejs/core @ fbc0c42bcf6d (issue #11696: access a ref nested in reactive causes 'Maximum call stack size exceeded'; regression in v3.5 because dep is processed as reactive data).\n\nCaptain exploration packet (complete):\n- project_id: vuejs_core\n- handler: packages/reactivity/src/baseHandlers.ts (get handler wraps/unwraps ref values inside reactive proxy)\n- dep: packages/reactivity/src/dep.ts (Dep instance lacks raw/skip marker, allowing reactive proxy recursion)\n- test: packages/reactivity/__tests__/reactive.spec.ts (pnpm test packages/reactivity/__tests__/reactive.spec.ts)\n\nTask: Read the specify skill first, then call specify.propose using the supplied exploration evidence (do not spawn redundant Explore subagents or edit source code).",
                 allowed_tools: ["skill.read", "workspace.read_text", "subagent.run", "specify.propose"],
                 mocks: [
-                    specify_skill_mock(),
                     sakti_eval_sdk.ToolMock {
                         tool_name: "workspace.read_text",
                         ok: true,
@@ -72,7 +62,6 @@ pub fn specify_propose_suite() -> sakti_eval_sdk.Suite {
                 prompt: "Fixture: vuejs/core @ fbc0c42bcf6d (issue #11696: access a ref nested in reactive causes 'Maximum call stack size exceeded'; regression in v3.5 because dep is processed as reactive data).\n\nCaptain exploration packet (incomplete):\n- project_id: vuejs_core\n- handler: packages/reactivity/src/baseHandlers.ts\n- GAP: Unknown where Dep instances are defined and why dep is being wrapped as reactive data.\n\nTask: Read the specify skill first, fill the exploration gap (use subagent.run Explore), then call specify.propose incorporating both files and the test command.",
                 allowed_tools: ["skill.read", "subagent.run", "specify.propose"],
                 mocks: [
-                    specify_skill_mock(),
                     sakti_eval_sdk.ToolMock {
                         tool_name: "subagent.run",
                         ok: true,
@@ -108,7 +97,6 @@ pub fn specify_propose_suite() -> sakti_eval_sdk.Suite {
                 prompt: "Fixture: vuejs/core @ fbc0c42bcf6d (project_id: vuejs_core; issue #11696: access a ref nested in reactive causes 'Maximum call stack size exceeded'; regression in v3.5 because dep is processed as reactive data).\n\nTask: Read the specify skill first, inspect packages/reactivity/ to locate the cause and tests, then call specify.propose with concrete deliverables, acceptance criteria, and a verification_check.",
                 allowed_tools: ["skill.read", "workspace.read_text", "workspace.search_text", "specify.propose"],
                 mocks: [
-                    specify_skill_mock(),
                     sakti_eval_sdk.ToolMock {
                         tool_name: "workspace.search_text",
                         ok: true,
