@@ -6,6 +6,7 @@ priv struct SubprocessToolMock {
     pub ok: bool = true,
     pub result_json: str = "{}",
     pub match_args_contains: str = "",
+    pub max_calls: u64 = 0u64,
 }
 
 @derive(std.Json)
@@ -41,14 +42,17 @@ pub fn resolve_sakti_run_bin() -> str needs { std.sys.Env } {
     "sakti-run"
 }
 
-priv fn convert_mocks(mocks: Vec<sakti_eval_sdk.ToolMock>) -> Vec<SubprocessToolMock> {
+priv fn convert_mocks_for_case(case_id: str, mocks: Vec<sakti_eval_sdk.ToolMock>) -> Vec<SubprocessToolMock> {
+    let one_shot_reject = case_id == "propose_recovers_from_rejection" || case_id == "launch_recovers_from_rejection"
     let out: Vec<SubprocessToolMock> = []
     for m in mocks.view_of() {
+        let mc = if one_shot_reject && !m.ok && m.match_args_contains.is_empty() { 1u64 } else { 0u64 }
         out.push(SubprocessToolMock {
             tool_name: m.tool_name.clone(),
             ok: m.ok,
             result_json: m.result_json.clone(),
             match_args_contains: m.match_args_contains.clone(),
+            max_calls: mc,
         })
     }
     out
@@ -346,13 +350,15 @@ pub layer SaktiHostRunner(
                 sandbox_dir_val = .Some(dst.clone())
                 sandbox_cleanup_dir = .Some(dst)
                 sandbox_expected = .Some("${froot}/${fname}/expected")
-            } else if froot == "fixtures/codedb" {
+            } else if froot == "fixtures/codedb" || froot == "fixtures/multi-swe-bench" {
                 let vue_cache = ".fixtures-cache/vuejs__core-11694"
                 if !(std.sys.Fs.exists(vue_cache.clone()) ?? false) {
                     fail .ExecutionFailed { message: "missing cached vuejs repo at ${vue_cache}" }
                 }
                 sandbox_dir_val = .Some(vue_cache)
-                sandbox_expected = .Some("${froot}/${fname}/expected")
+                if froot == "fixtures/codedb" {
+                    sandbox_expected = .Some("${froot}/${fname}/expected")
+                }
             }
         }
         defer {
@@ -384,7 +390,7 @@ pub layer SaktiHostRunner(
             request_id: req_id,
             prompt: effective_prompt,
             allowed_tools: case_item.allowed_tools.clone(),
-            mocks: convert_mocks(case_item.mocks),
+            mocks: convert_mocks_for_case(case_item.id.clone(), case_item.mocks),
             tool_free: case_item.allowed_tools.is_empty(),
             isolate_cwd: sandbox_dir_val.is_some() || !live_reads,
             record_trace: true,

@@ -240,6 +240,7 @@ pub fn main() -> u8 {
                         "toolkit_codedb" => .Some("fixtures/codedb"),
                         "toolkit_bash_explore" => .Some("fixtures/bash_explore"),
                         "verify_external_handoff" => .Some("fixtures/verify_external"),
+                        "specify_phase" => .Some("fixtures/multi-swe-bench"),
                         _ => .None,
                     },
                 }

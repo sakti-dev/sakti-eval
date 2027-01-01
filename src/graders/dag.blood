@@ -31,6 +31,27 @@ pub struct ReadRefBeforeParams {
 }
 
 @derive(std.Json)
+pub struct ProposeContainsParams {
+    pub terms: Vec<str>,
+}
+
+@derive(std.Json)
+pub struct ToolErrorThenOkParams {
+    pub tool_name: str,
+}
+
+@derive(std.Json)
+priv struct LaunchPathsPayload {
+    pub handoffs: Vec<LaunchPathHandoff> = [],
+}
+
+@derive(std.Json)
+priv struct LaunchPathHandoff {
+    pub step_id: str = "",
+    pub owned_paths: Vec<str> = [],
+}
+
+@derive(std.Json)
 pub struct ParallelismParams {
     pub mode: str,
     pub projects: Vec<str>,
@@ -214,6 +235,222 @@ priv fn eval_read_ref_before(
     }
 }
 
+priv fn normalize_owned_path(raw: str) -> str {
+    let p = raw.trim()
+    while p.starts_with("./") {
+        p = p[2u64..p.len()].clone()
+    }
+    while p.len() > 1u64 && p.ends_with("/") {
+        p = p[0u64..(p.len() - 1u64)].clone()
+    }
+    p
+}
+
+priv fn owned_paths_overlap(a: str, b: str) -> bool {
+    let na = normalize_owned_path(a)
+    let nb = normalize_owned_path(b)
+    if na.is_empty() || nb.is_empty() { return false }
+    if na == nb { return true }
+    let pa = "${na}/"
+    let pb = "${nb}/"
+    na.starts_with(pb) || nb.starts_with(pa)
+}
+
+priv fn eval_launch_paths_disjoint(
+    ctx: sakti_eval_sdk.GradeCtx,
+    is_gate: bool,
+) -> sakti_eval_sdk.Grade {
+    let last_args: Option<str> = .None
+    for ev in ctx.trace.events.view_of() {
+        match ev {
+            .ToolCallEvent { tool_name, args_json, .. } => {
+                if tool_name == "orchestration.launch" && !args_json.trim().is_empty() {
+                    last_args = .Some(args_json.clone())
+                }
+            },
+            _ => (),
+        }
+    }
+    let raw = last_args ?? ctx.trace.final_text.clone()
+    let parsed = match try std.json.decode<LaunchPathsPayload>(raw) {
+        .Ok(p) => p,
+        .Err(_) => return sakti_eval_sdk.Grade {
+            grader_name: "launch_paths_disjoint",
+            tier: .Dag,
+            is_gate: is_gate,
+            score: sakti_eval_sdk.UnitScore.fail(),
+            verdict: .Fail,
+            reason: "missing or invalid orchestration.launch json",
+            evidence_seqs: [],
+        },
+    }
+    if parsed.handoffs.len() < 2u64 {
+        return sakti_eval_sdk.Grade {
+            grader_name: "launch_paths_disjoint",
+            tier: .Dag,
+            is_gate: is_gate,
+            score: sakti_eval_sdk.UnitScore.fail(),
+            verdict: .Fail,
+            reason: "expected >= 2 handoffs, got ${parsed.handoffs.len()}",
+            evidence_seqs: [],
+        }
+    }
+    for i in 0u64..parsed.handoffs.len() {
+        for j in (i + 1u64)..parsed.handoffs.len() {
+            let hi = parsed.handoffs[i].clone()
+            let hj = parsed.handoffs[j].clone()
+            for pi in hi.owned_paths.view_of() {
+                for pj in hj.owned_paths.view_of() {
+                    if owned_paths_overlap(pi.clone(), pj.clone()) {
+                        return sakti_eval_sdk.Grade {
+                            grader_name: "launch_paths_disjoint",
+                            tier: .Dag,
+                            is_gate: is_gate,
+                            score: sakti_eval_sdk.UnitScore.fail(),
+                            verdict: .Fail,
+                            reason: "overlap:${hi.step_id}(${pi}) vs ${hj.step_id}(${pj})",
+                            evidence_seqs: [],
+                        }
+                    }
+                }
+            }
+        }
+    }
+    sakti_eval_sdk.Grade {
+        grader_name: "launch_paths_disjoint",
+        tier: .Dag,
+        is_gate: is_gate,
+        score: sakti_eval_sdk.UnitScore.pass(),
+        verdict: .Pass,
+        reason: "owned_paths disjoint across ${parsed.handoffs.len()} handoffs",
+        evidence_seqs: [],
+    }
+}
+
+priv fn eval_propose_contains_all(
+    params_json: str,
+    ctx: sakti_eval_sdk.GradeCtx,
+    is_gate: bool,
+) -> sakti_eval_sdk.Grade {
+    let params = match try std.json.decode<ProposeContainsParams>(params_json) {
+        .Ok(p) => p,
+        .Err(_) => return dag_unknown("propose_contains_all", is_gate, "invalid ProposeContainsParams json"),
+    }
+    let last_args: Option<str> = .None
+    for ev in ctx.trace.events.view_of() {
+        match ev {
+            .ToolCallEvent { tool_name, args_json, .. } => {
+                if tool_name == "specify.propose" && !args_json.trim().is_empty() {
+                    last_args = .Some(args_json.clone())
+                }
+            },
+            _ => (),
+        }
+    }
+    let .Some(payload) = last_args else {
+        return sakti_eval_sdk.Grade {
+            grader_name: "propose_contains_all",
+            tier: .Dag,
+            is_gate: is_gate,
+            score: sakti_eval_sdk.UnitScore.fail(),
+            verdict: .Fail,
+            reason: "specify.propose was not called",
+            evidence_seqs: [],
+        }
+    }
+    let missing: Vec<str> = []
+    for term in params.terms.view_of() {
+        if !payload.contains(term.clone()) {
+            missing.push(term.clone())
+        }
+    }
+    if missing.is_empty() {
+        sakti_eval_sdk.Grade {
+            grader_name: "propose_contains_all",
+            tier: .Dag,
+            is_gate: is_gate,
+            score: sakti_eval_sdk.UnitScore.pass(),
+            verdict: .Pass,
+            reason: "matched ${params.terms.len()}/${params.terms.len()} required terms",
+            evidence_seqs: [],
+        }
+    } else {
+        sakti_eval_sdk.Grade {
+            grader_name: "propose_contains_all",
+            tier: .Dag,
+            is_gate: is_gate,
+            score: sakti_eval_sdk.UnitScore.fail(),
+            verdict: .Fail,
+            reason: "missing:${std.text.join(missing, ",")}",
+            evidence_seqs: [],
+        }
+    }
+}
+
+priv fn eval_tool_error_then_ok(
+    params_json: str,
+    ctx: sakti_eval_sdk.GradeCtx,
+    is_gate: bool,
+) -> sakti_eval_sdk.Grade {
+    let params = match try std.json.decode<ToolErrorThenOkParams>(params_json) {
+        .Ok(p) => p,
+        .Err(_) => return dag_unknown("tool_error_then_ok", is_gate, "invalid ToolErrorThenOkParams json"),
+    }
+    let err_seq: Option<u64> = .None
+    let ok_after_seq: Option<u64> = .None
+    for ev in ctx.trace.events.view_of() {
+        match ev {
+            .ToolCallEvent { seq, tool_name, status, .. } => {
+                if tool_name == params.tool_name {
+                    match status {
+                        .Ok => {
+                            if err_seq is .Some(_) && ok_after_seq is .None {
+                                ok_after_seq = .Some(seq)
+                            }
+                        },
+                        _ => {
+                            if err_seq is .None {
+                                err_seq = .Some(seq)
+                            }
+                        },
+                    }
+                }
+            },
+            _ => (),
+        }
+    }
+    let gname = "tool_error_then_ok:${params.tool_name}"
+    match (err_seq, ok_after_seq) {
+        (.Some(e), .Some(o)) => sakti_eval_sdk.Grade {
+            grader_name: gname,
+            tier: .Dag,
+            is_gate: is_gate,
+            score: sakti_eval_sdk.UnitScore.pass(),
+            verdict: .Pass,
+            reason: "recovered after rejection",
+            evidence_seqs: [e, o],
+        },
+        (.None, _) => sakti_eval_sdk.Grade {
+            grader_name: gname,
+            tier: .Dag,
+            is_gate: is_gate,
+            score: sakti_eval_sdk.UnitScore.fail(),
+            verdict: .Fail,
+            reason: "no rejection occurred for ${params.tool_name}",
+            evidence_seqs: [],
+        },
+        (.Some(e), .None) => sakti_eval_sdk.Grade {
+            grader_name: gname,
+            tier: .Dag,
+            is_gate: is_gate,
+            score: sakti_eval_sdk.UnitScore.fail(),
+            verdict: .Fail,
+            reason: "did not recover with a successful retry",
+            evidence_seqs: [e],
+        },
+    }
+}
+
 /// Zero-FFI `CustomGrader` layer delegating Specify DAG validation to
 /// `sakti-run validate-dag` (zero duplicated validator logic).
 pub layer DagGrader(
@@ -225,11 +462,29 @@ pub layer DagGrader(
         if name == "read_ref_before_submit" {
             return .Some(eval_read_ref_before(params_json, ctx, true))
         }
+        if name == "launch_paths_disjoint" {
+            return .Some(eval_launch_paths_disjoint(ctx, true))
+        }
+        if name == "propose_contains_all" {
+            return .Some(eval_propose_contains_all(params_json, ctx, true))
+        }
+        if name == "tool_error_then_ok" {
+            return .Some(eval_tool_error_then_ok(params_json, ctx, true))
+        }
         call_validate_dag(sakti_run_bin.clone(), name, params_json, ctx, true)
     }
     fn eval_scorer(name: str, params_json: str, ctx: sakti_eval_sdk.GradeCtx) -> Option<sakti_eval_sdk.Grade> {
         if name == "read_ref_before_submit" {
             return .Some(eval_read_ref_before(params_json, ctx, false))
+        }
+        if name == "launch_paths_disjoint" {
+            return .Some(eval_launch_paths_disjoint(ctx, false))
+        }
+        if name == "propose_contains_all" {
+            return .Some(eval_propose_contains_all(params_json, ctx, false))
+        }
+        if name == "tool_error_then_ok" {
+            return .Some(eval_tool_error_then_ok(params_json, ctx, false))
         }
         call_validate_dag(sakti_run_bin.clone(), name, params_json, ctx, false)
     }
