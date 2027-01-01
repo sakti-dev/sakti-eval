@@ -305,6 +305,9 @@ pub fn main() -> u8 {
                 let from_id = ""
                 let tiers_raw = "trace,toolkit,dag"
                 let tag: Option<str> = .None
+                let judge_provider: Option<str> = .None
+                let judge_model: Option<str> = .None
+                let judge_thinking: Option<str> = .None
                 let j: u64 = 1u64
                 while j < args.len() {
                     match args[j].clone() {
@@ -312,6 +315,9 @@ pub fn main() -> u8 {
                         "--from" => { if next_arg(args.clone(), j) is .Some(v) { from_id = v; j += 2u64; continue } },
                         "--tiers" => { if next_arg(args.clone(), j) is .Some(v) { tiers_raw = v; j += 2u64; continue } },
                         "--tag" => { if next_arg(args.clone(), j) is .Some(v) { tag = .Some(v); j += 2u64; continue } },
+                        "--judge-provider" => { if next_arg(args.clone(), j) is .Some(v) { judge_provider = .Some(v); j += 2u64; continue } },
+                        "--judge-model" => { if next_arg(args.clone(), j) is .Some(v) { judge_model = .Some(v); j += 2u64; continue } },
+                        "--judge-thinking" => { if next_arg(args.clone(), j) is .Some(v) { judge_thinking = .Some(v); j += 2u64; continue } },
                         "--db" => { j += 2u64; continue },
                         _ => (),
                     }
@@ -329,7 +335,17 @@ pub fn main() -> u8 {
                     .Some(u) => "replay-${std.text.show(u)}",
                     .None => "replay-${now_ms}",
                 }
-                let judge_spec = sakti_evals.definitions.default_judge_spec()
+                let judge_spec = match judge_provider.clone() {
+                    .Some(jp) => sakti_eval_sdk.TargetSpec {
+                        id: "judge-override",
+                        provider: jp,
+                        model: judge_model.clone(),
+                        thinking: judge_thinking.clone(),
+                        role: "judge",
+                        timeout_ms: 120_000u64,
+                    },
+                    .None => sakti_evals.definitions.default_judge_spec(),
+                }
                 let out: Option<Vec<sakti_eval_sdk.CaseRollup>> = try {
                     provide {
                         sql.sqlite.Open(db_path.clone(), sakti_eval_sdk.eval_db_open_options()),
@@ -349,9 +365,9 @@ pub fn main() -> u8 {
                             skill_bundle_hash: suite.skill_bundle_hash.clone(),
                             policy_hash: suite.policy_hash.clone(),
                             tool_catalog_hash: suite.tool_catalog_hash.clone(),
-                            judge_provider: .None,
-                            judge_model: .None,
-                            judge_thinking: .None,
+                            judge_provider: .Some(judge_spec.provider.clone()),
+                            judge_model: judge_spec.model.clone(),
+                            judge_thinking: judge_spec.thinking.clone(),
                             trials_k: src.trials_k,
                             created_at_ms: now_ms,
                         }

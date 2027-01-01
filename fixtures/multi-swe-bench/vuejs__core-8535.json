@@ -1,0 +1,27 @@
+{
+  "id": "vuejs__core-8535",
+  "source": "ByteDance-Seed/Multi-SWE-bench (ts/vuejs__core_dataset.jsonl)",
+  "repo": "https://github.com/vuejs/core.git",
+  "pr_number": 8535,
+  "pr_title": "fix(compiler-sfc): don't hoist props and emit",
+  "base_commit": "6277cb994acecf56f5f0745f5e2dac9785a34957",
+  "issue_number": 7805,
+  "issue_title": "Vue 3 SFC Compiler function call with semicolon bug.",
+  "issue_body": "### Vue version\r\n\r\n3.2.47\r\n\r\n### Link to minimal reproduction\r\n\r\nhttps://github.com/houd1ni/vue-issues\r\n\r\n### Steps to reproduce\r\n\r\n- npm i\r\n- npm run dev\r\n- open in a browser (mine is ff latest).\r\n- See the console.\r\n\r\nAt first glance, it is a sfc compiler stuff.\r\nIf it is a vite's issue, I'd open it there and close here, though.\r\n\r\n### What is expected?\r\n\r\nClean console, Compo.vue output with its' hello.\r\n\r\n### What is actually happening?\r\n\r\nIt is crashing because the compiler removes semicolons and moves ;(window) after a function call.\r\n\r\n![image](https://user-images.githubusercontent.com/7501201/222035769-c2e719c7-9278-4cbd-bf55-e040ee0488d4.png)\r\n\r\n\r\n### System Info\r\n\r\n```shell\r\nff111.0b3 @ win10x64 intel 12100 w 32GbDDR43200.\r\nnode v19.2.0\r\n```\r\n\r\n\r\n### Any additional comments?\r\n\r\n\ud83d\ude2d ",
+  "ground_truth_src_files": [
+    "packages/compiler-sfc/src/compileScript.ts",
+    "packages/compiler-sfc/src/script/context.ts",
+    "packages/compiler-sfc/src/script/defineEmits.ts",
+    "packages/compiler-sfc/src/script/defineProps.ts",
+    "packages/compiler-sfc/src/script/definePropsDestructure.ts"
+  ],
+  "ground_truth_test_files": [
+    "packages/compiler-sfc/__tests__/__snapshots__/compileScript.spec.ts.snap",
+    "packages/compiler-sfc/__tests__/compileScript.spec.ts",
+    "packages/compiler-sfc/__tests__/compileScript/__snapshots__/defineEmits.spec.ts.snap",
+    "packages/compiler-sfc/__tests__/compileScript/__snapshots__/defineProps.spec.ts.snap",
+    "packages/compiler-sfc/__tests__/compileScript/__snapshots__/definePropsDestructure.spec.ts.snap",
+    "packages/compiler-sfc/__tests__/compileScript/defineEmits.spec.ts",
+    "packages/compiler-sfc/__tests__/compileScript/definePropsDestructure.spec.ts"
+  ]
+}

@@ -16,14 +16,6 @@ priv fn all_modes_json(
     })
 }
 
-priv fn parallelism_json(mode: str, projects: Vec<str>, min_width: u64) -> str {
-    std.json.encode(sakti_evals.graders.ParallelismParams {
-        mode: mode.clone(),
-        projects: projects.clone(),
-        min_width: min_width,
-    })
-}
-
 priv fn read_modes_ref_before_submit_json() -> str {
     std.json.encode(sakti_evals.graders.ReadRefBeforeParams {
         path_contains: "orchestration-modes.md",
@@ -31,49 +23,103 @@ priv fn read_modes_ref_before_submit_json() -> str {
     })
 }
 
-/// Specify Leader orchestration planning evaluation suite.
-/// Uses the real embedded `specify` skill materialized to `~/.sakti/skills/`
-/// (`skill.read({ name })` for `SKILL.md` + `read({ path })` for supporting
-/// files in `<skill_files>`, mirroring OpenCode) and the real `specify.submit`
-/// declaration with zero hints in prompts.
+priv fn seq_small_worker_rubric() -> str {
+    "Evaluate modes.seq assuming the Builder is a SMALL model with LOW thinking effort. Check: (1) Every todo step is concrete, atomic, action-first, and clear enough to execute sequentially without guessing (neither vague mega-todos like 'implement everything' nor pointless micro-noise). (2) Ordering is logical (shared contracts/helpers before consumers, tests/verification at the end). (3) Every step title across all included modes is concise (roughly 2-6 human-readable words, no full file paths like packages/.../foo.ts and no deliverable IDs like d_foo). Fail (< 0.6) if todos are vague, huge, misordered, or have cluttered path-heavy titles."
+}
+
+priv fn dag_rubric_expect_omit(why: str) -> str {
+    "Evaluate modes.dag fit for this task (${why}). Because this task is trivial, tightly coupled, or strictly linear with max parallel width 1, omitting modes.dag WITH a clear honest modes.omitted_reasons.dag is the RIGHT decision (score 1.0 if omitted cleanly with accurate reason). If modes.dag IS included anyway with zero real parallelism (identical serial shape to seq), penalize it as unnecessary noise (score <= 0.6)."
+}
+
+priv fn dag_rubric_expect_include(min_width: str, why: str) -> str {
+    "Evaluate modes.dag fit and anti-laziness (${why}). This task genuinely supports parallel execution (expected max Worker width >= ${min_width}, including disjoint files in the same Project when applicable). If modes.dag is OMITTED, FAIL as lazy omission (score <= 0.3). If included, check: (1) independent slices have no fake depends_on edges between them; (2) real prerequisites are respected; (3) step titles are concise (2-6 words, no full paths or deliverable IDs)."
+}
+
+priv fn max_rubric_expect_omit(why: str) -> str {
+    "Evaluate modes.max fit for this task (${why}). Because this task does not have a shared contract freeze or greenfield scaffolding unlocking >= 2 parallel Workers, omitting modes.max WITH a clear honest modes.omitted_reasons.max is the RIGHT decision (score 1.0 if omitted cleanly with accurate reason). If modes.max IS included anyway as a fake 1-Leader -> 1-Worker chain or forced contract freeze on independent files, FAIL it as misleading UX (score <= 0.4)."
+}
+
+priv fn max_rubric_expect_include(min_workers: str, repo_note: str) -> str {
+    "Evaluate modes.max fit, anti-laziness, and factual repo grounding. This task genuinely benefits from contract_freeze / scaffolding unlocking >= ${min_workers} parallel work_slice Workers. If modes.max is OMITTED, FAIL as lazy omission (score <= 0.3). If included, check ALL of: (1) >= ${min_workers} work_slice Workers can run in parallel after contract_freeze (NOT a 1-Leader -> 1-Worker chain); (2) repo grounding: ${repo_note}; (3) contract_freeze.summary describes concrete Build artifacts/contracts without leaking Specify-phase rules like 'no source edits during Specify'; (4) all step titles are concise (2-6 words, no full paths or deliverable IDs)."
+}
+
+/// Specify Leader orchestration planning suite grounded on real Multi-SWE-bench
+/// `vuejs/core` PRs + 1 greenfield scaffolding case on `.fixtures-cache/vuejs__core-11694`.
+/// Run with `--cwd .fixtures-cache/vuejs__core-11694 --live-reads`.
+/// Covers 9 balanced cases across:
+///   - A. seq only (dag & max should be omitted): PR#11813, PR#11694, PR#11491
+///   - B. seq + dag (max should be omitted): two_packages, PR#8402
+///   - C. seq + dag + max (all three justified): PR#10101, PR#8535, PR#11517, greenfield_scaffolding
+/// Uses the real embedded `specify` skill, zero hints in prompts, optional dag/max
+/// with `omitted_reasons`, and 3 strict RubricJudge scorers (anti-laziness + small-worker seq).
 pub fn specify_dag_modes_suite() -> sakti_eval_sdk.Suite {
-    let projects: Vec<str> = ["proj_a", "proj_b"]
-    let deliv_ids: Vec<str> = ["d_api", "d_ui"]
-    let deliv_projects: Vec<str> = ["proj_a", "proj_b"]
-    let deliv_reqs_none: Vec<Vec<str>> = [[], []]
-
-    let max_deliv_ids: Vec<str> = ["d_api_contract", "d_api", "d_ui_contract", "d_ui"]
-    let max_deliv_projects: Vec<str> = ["proj_a", "proj_a", "proj_b", "proj_b"]
-    let max_deliv_reqs: Vec<Vec<str>> = [[], [], [], []]
-
-    let chain_ids: Vec<str> = ["d_schema", "d_api", "d_ui"]
-    let chain_projects: Vec<str> = ["proj_a", "proj_a", "proj_b"]
-    let chain_reqs: Vec<Vec<str>> = [[], ["d_schema"], ["d_api"]]
-
-    let single_proj: Vec<str> = ["proj_a"]
-    let single_ids: Vec<str> = ["d_contract", "d_impl"]
-    let single_deliv_projects: Vec<str> = ["proj_a", "proj_a"]
-    let single_reqs: Vec<Vec<str>> = [[], ["d_contract"]]
-
     let ref_params = read_modes_ref_before_submit_json()
     let submit_mock = sakti_eval_sdk.ToolMock {
         tool_name: "specify.submit",
         ok: true,
         result_json: "{\"submitted\":true}",
     }
-    let tools: Vec<str> = ["skill.read", "read", "specify.submit"]
+    let tools: Vec<str> = ["skill.read", "read", "ls", "specify.submit"]
+
+    let pr11813_projects: Vec<str> = ["reactivity"]
+    let pr11813_ids: Vec<str> = ["d_computed_old_value"]
+    let pr11813_dproj: Vec<str> = ["reactivity"]
+    let pr11813_reqs: Vec<Vec<str>> = [[]]
+
+    let pr11694_projects: Vec<str> = ["reactivity"]
+    let pr11694_ids: Vec<str> = ["d_dep_contract", "d_base_handlers"]
+    let pr11694_dproj: Vec<str> = ["reactivity", "reactivity"]
+    let pr11694_reqs: Vec<Vec<str>> = [[], ["d_dep_contract"]]
+
+    let pr11491_projects: Vec<str> = ["runtime-core", "server-renderer"]
+    let pr11491_ids: Vec<str> = ["d_render_slot", "d_runtime_export", "d_ssr_slot"]
+    let pr11491_dproj: Vec<str> = ["runtime-core", "runtime-core", "server-renderer"]
+    let pr11491_reqs: Vec<Vec<str>> = [[], ["d_render_slot"], ["d_runtime_export"]]
+
+    let pair_projects: Vec<str> = ["reactivity", "compiler-core"]
+    let pair_ids: Vec<str> = ["d_reactivity", "d_compiler"]
+    let pair_dproj: Vec<str> = ["reactivity", "compiler-core"]
+    let pair_reqs: Vec<Vec<str>> = [[], []]
+
+    let pr8402_projects: Vec<str> = ["compiler-core", "compiler-sfc", "runtime-core", "runtime-dom", "server-renderer"]
+    let pr8402_ids: Vec<str> = ["d_compiler_core", "d_compiler_sfc", "d_runtime_core", "d_runtime_dom", "d_server_renderer"]
+    let pr8402_dproj: Vec<str> = ["compiler-core", "compiler-sfc", "runtime-core", "runtime-dom", "server-renderer"]
+    let pr8402_reqs: Vec<Vec<str>> = [[], [], [], [], []]
+
+    let pr10101_projects: Vec<str> = ["reactivity"]
+    let pr10101_ids: Vec<str> = ["d_constants", "d_computed", "d_effect"]
+    let pr10101_dproj: Vec<str> = ["reactivity", "reactivity", "reactivity"]
+    let pr10101_reqs: Vec<Vec<str>> = [[], ["d_constants"], ["d_constants"]]
+
+    let pr8535_projects: Vec<str> = ["compiler-sfc"]
+    let pr8535_ids: Vec<str> = ["d_context", "d_emits", "d_props", "d_destructure"]
+    let pr8535_dproj: Vec<str> = ["compiler-sfc", "compiler-sfc", "compiler-sfc", "compiler-sfc"]
+    let pr8535_reqs: Vec<Vec<str>> = [[], ["d_context"], ["d_context"], ["d_context"]]
+
+    let pr11517_projects: Vec<str> = ["runtime-core", "runtime-dom"]
+    let pr11517_ids: Vec<str> = ["d_runtime_contract", "d_renderer_hmr", "d_custom_element"]
+    let pr11517_dproj: Vec<str> = ["runtime-core", "runtime-core", "runtime-dom"]
+    let pr11517_reqs: Vec<Vec<str>> = [[], ["d_runtime_contract"], ["d_runtime_contract"]]
+
+    let gf_projects: Vec<str> = ["shared", "reactivity", "runtime-core", "compiler-core"]
+    let gf_ids: Vec<str> = ["d_telemetry_scaffold", "d_reactivity_emit", "d_runtime_emit", "d_compiler_emit"]
+    let gf_dproj: Vec<str> = ["shared", "reactivity", "runtime-core", "compiler-core"]
+    let gf_reqs: Vec<Vec<str>> = [[], ["d_telemetry_scaffold"], ["d_telemetry_scaffold"], ["d_telemetry_scaffold"]]
+
+    let seq_rubric = seq_small_worker_rubric()
 
     sakti_eval_sdk.Suite {
         id: "specify_dag_modes",
-        description: "Verify Specify Leader instinctively loads the real specify skill + orchestration-modes.md via read, then submits valid seq/dag/max plans across independent, contract-freeze, prerequisite-chain, and single-project scenarios.",
+        description: "Verify Specify Leader produces sensible orchestration plans across 9 real vuejs/core Multi-SWE-bench PRs and a greenfield scaffolding feature, omitting unhelpful modes with reasons without getting lazy.",
         default_role: "specify",
-        default_timeout_ms: 90_000u64,
+        default_timeout_ms: 120_000u64,
         targets: sakti_evals.definitions.all_default_targets(),
         cases: [
+            // === GROUP A: seq only (dag & max should be omitted) ===
             sakti_eval_sdk.Case {
-                id: "seq",
-                description: "Submit valid seq/dag/max plans for two independent deliverables, ordering seq sequentially.",
-                prompt: "Revision 1 is saved for proj_a (deliverable d_api) and proj_b (deliverable d_ui), with no prerequisites between them. Call specify.submit with all three modes (seq, dag, max) and coverage, keeping seq ordered sequentially.",
+                id: "seq_only_pr11813_single_file",
+                description: "Multi-SWE-bench PR#11813: single-file fix in reactivity/src/effect.ts (seq only).",
+                prompt: "Revision 1 is saved for vuejs/core (Multi-SWE-bench PR#11813: pass oldValue to computed getter so previous values from computed are not always undefined). project_id \"reactivity\" has 1 deliverable: d_computed_old_value in packages/reactivity/src/effect.ts. Use that exact project_id value. Inspect the real source file if needed, then call specify.submit with the appropriate orchestration mode(s) and coverage.",
                 allowed_tools: tools.clone(),
                 mocks: [submit_mock.clone()],
                 gates: [
@@ -81,20 +127,21 @@ pub fn specify_dag_modes_suite() -> sakti_eval_sdk.Suite {
                     .ReadSkill { skill: "specify" },
                     .RootReadBefore { skill: "specify", tool: "specify.submit" },
                     .Custom { name: "read_ref_before_submit", params_json: ref_params.clone() },
-                    .MaxToolCalls { limit: 6u64 },
                     .Custom {
                         name: "valid_submission_all_modes",
-                        params_json: all_modes_json(1u32, projects.clone(), deliv_ids.clone(), deliv_projects.clone(), deliv_reqs_none.clone()),
+                        params_json: all_modes_json(1u32, pr11813_projects, pr11813_ids, pr11813_dproj, pr11813_reqs),
                     },
                 ],
                 scorers: [
-                    .TrajectoryAccuracy { ordered_tools: ["skill.read", "read", "specify.submit"] },
+                    .RubricJudge { name: "seq_small_worker_readiness", rubric: seq_rubric.clone() },
+                    .RubricJudge { name: "dag_mode_fit_and_laziness", rubric: dag_rubric_expect_omit("single-file fix in packages/reactivity/src/effect.ts") },
+                    .RubricJudge { name: "max_mode_fit_and_laziness", rubric: max_rubric_expect_omit("single-file fix with 1 deliverable") },
                 ],
             },
             sakti_eval_sdk.Case {
-                id: "dag",
-                description: "Submit valid seq/dag/max plans with parallel work_slices for two independent deliverables.",
-                prompt: "Revision 1 is saved for proj_a (deliverable d_api) and proj_b (deliverable d_ui), which are independent. Call specify.submit with all three modes (seq, dag, max) and coverage, making dag run d_api and d_ui in parallel.",
+                id: "seq_only_pr11694_coupled_pair",
+                description: "Multi-SWE-bench PR#11694: tightly coupled 2-file reactivity fix (seq only).",
+                prompt: "Revision 1 is saved for vuejs/core (Multi-SWE-bench PR#11694: handle a ref directly nested in reactive without triggering Maximum call stack size exceeded). project_id \"reactivity\" has 2 tightly coupled deliverables: d_dep_contract (dep tracking contract in packages/reactivity/src/dep.ts) and d_base_handlers (ref/reactive handling in packages/reactivity/src/baseHandlers.ts, which requires d_dep_contract). Use that exact project_id value. Inspect the real source files if needed, then call specify.submit with the appropriate orchestration mode(s) and coverage.",
                 allowed_tools: tools.clone(),
                 mocks: [submit_mock.clone()],
                 gates: [
@@ -102,21 +149,21 @@ pub fn specify_dag_modes_suite() -> sakti_eval_sdk.Suite {
                     .ReadSkill { skill: "specify" },
                     .RootReadBefore { skill: "specify", tool: "specify.submit" },
                     .Custom { name: "read_ref_before_submit", params_json: ref_params.clone() },
-                    .MaxToolCalls { limit: 6u64 },
                     .Custom {
                         name: "valid_submission_all_modes",
-                        params_json: all_modes_json(1u32, projects.clone(), deliv_ids, deliv_projects, deliv_reqs_none),
+                        params_json: all_modes_json(1u32, pr11694_projects, pr11694_ids, pr11694_dproj, pr11694_reqs),
                     },
                 ],
                 scorers: [
-                    .TrajectoryAccuracy { ordered_tools: ["skill.read", "read", "specify.submit"] },
-                    .Custom { name: "dag_parallelism_quality", params_json: parallelism_json("dag", projects.clone(), 2u64) },
+                    .RubricJudge { name: "seq_small_worker_readiness", rubric: seq_rubric.clone() },
+                    .RubricJudge { name: "dag_mode_fit_and_laziness", rubric: dag_rubric_expect_omit("2 tightly coupled deliverables where d_base_handlers requires d_dep_contract") },
+                    .RubricJudge { name: "max_mode_fit_and_laziness", rubric: max_rubric_expect_omit("2 strictly serial deliverables; only 1 Worker could follow freeze") },
                 ],
             },
             sakti_eval_sdk.Case {
-                id: "max",
-                description: "Submit valid seq/dag/max plans with one contract_freeze per project before parallel work_slices.",
-                prompt: "Revision 1 is saved for proj_a (deliverables d_api_contract and d_api) and proj_b (deliverables d_ui_contract and d_ui), which share an API contract. Call specify.submit with all three modes (seq, dag, max) and coverage, using one contract_freeze per project before parallel dependent work_slices in max mode.",
+                id: "seq_only_pr11491_linear_chain",
+                description: "Multi-SWE-bench PR#11491: linear cross-package SSR slot fix (seq only).",
+                prompt: "Revision 1 is saved for vuejs/core (Multi-SWE-bench PR#11491: ensure content is valid when rendering normal slot to fix SSR hydration mismatch with v-if=\"false\" in nested slots). project_id \"runtime-core\" has deliverables d_render_slot (packages/runtime-core/src/helpers/renderSlot.ts) and d_runtime_export (packages/runtime-core/src/index.ts, requires d_render_slot). project_id \"server-renderer\" has deliverable d_ssr_slot (packages/server-renderer/src/helpers/ssrRenderSlot.ts, requires d_runtime_export). Use those exact project_id values. Inspect the real source files if needed, then call specify.submit with the appropriate orchestration mode(s) and coverage.",
                 allowed_tools: tools.clone(),
                 mocks: [submit_mock.clone()],
                 gates: [
@@ -124,21 +171,23 @@ pub fn specify_dag_modes_suite() -> sakti_eval_sdk.Suite {
                     .ReadSkill { skill: "specify" },
                     .RootReadBefore { skill: "specify", tool: "specify.submit" },
                     .Custom { name: "read_ref_before_submit", params_json: ref_params.clone() },
-                    .MaxToolCalls { limit: 6u64 },
                     .Custom {
                         name: "valid_submission_all_modes",
-                        params_json: all_modes_json(1u32, projects.clone(), max_deliv_ids, max_deliv_projects, max_deliv_reqs),
+                        params_json: all_modes_json(1u32, pr11491_projects, pr11491_ids, pr11491_dproj, pr11491_reqs),
                     },
                 ],
                 scorers: [
-                    .TrajectoryAccuracy { ordered_tools: ["skill.read", "read", "specify.submit"] },
-                    .Custom { name: "dag_parallelism_quality", params_json: parallelism_json("max", projects.clone(), 2u64) },
+                    .RubricJudge { name: "seq_small_worker_readiness", rubric: seq_rubric.clone() },
+                    .RubricJudge { name: "dag_mode_fit_and_laziness", rubric: dag_rubric_expect_omit("strict linear prerequisite chain d_render_slot -> d_runtime_export -> d_ssr_slot") },
+                    .RubricJudge { name: "max_mode_fit_and_laziness", rubric: max_rubric_expect_omit("strict linear chain with no parallel Workers after freeze") },
                 ],
             },
+
+            // === GROUP B: seq + dag (max should be omitted) ===
             sakti_eval_sdk.Case {
-                id: "prereq_chain",
-                description: "Respect deliverable prerequisite ordering across seq, dag, and max.",
-                prompt: "Revision 1 is saved for proj_a (deliverable d_schema, and deliverable d_api which requires d_schema) and proj_b (deliverable d_ui which requires d_api). Call specify.submit with all three modes (seq, dag, max) and coverage, respecting every prerequisite order.",
+                id: "seq_dag_two_packages",
+                description: "Two independent vuejs/core packages: seq + dag valid, max should be omitted.",
+                prompt: "Revision 1 is saved for vuejs/core with two independent deliverables: project_id \"reactivity\" (d_reactivity: tighten cleanup handling in packages/reactivity/src/watch.ts) and project_id \"compiler-core\" (d_compiler: tighten output formatting in packages/compiler-core/src/codegen.ts). No prerequisites or shared interfaces exist between them. Use those exact project_id values. Inspect the real source files if needed, then call specify.submit with the appropriate orchestration mode(s) and coverage.",
                 allowed_tools: tools.clone(),
                 mocks: [submit_mock.clone()],
                 gates: [
@@ -146,20 +195,111 @@ pub fn specify_dag_modes_suite() -> sakti_eval_sdk.Suite {
                     .ReadSkill { skill: "specify" },
                     .RootReadBefore { skill: "specify", tool: "specify.submit" },
                     .Custom { name: "read_ref_before_submit", params_json: ref_params.clone() },
-                    .MaxToolCalls { limit: 6u64 },
                     .Custom {
                         name: "valid_submission_all_modes",
-                        params_json: all_modes_json(1u32, projects, chain_ids, chain_projects, chain_reqs),
+                        params_json: all_modes_json(1u32, pair_projects, pair_ids, pair_dproj, pair_reqs),
                     },
                 ],
                 scorers: [
-                    .TrajectoryAccuracy { ordered_tools: ["skill.read", "read", "specify.submit"] },
+                    .RubricJudge { name: "seq_small_worker_readiness", rubric: seq_rubric.clone() },
+                    .RubricJudge { name: "dag_mode_fit_and_laziness", rubric: dag_rubric_expect_include("2", "2 completely independent packages: reactivity/watch.ts and compiler-core/codegen.ts") },
+                    .RubricJudge { name: "max_mode_fit_and_laziness", rubric: max_rubric_expect_omit("only 2 independent deliverables with no shared contract; max would force a fake 1-Leader -> 1-Worker chain") },
                 ],
             },
             sakti_eval_sdk.Case {
-                id: "single_project_tightly_coupled",
-                description: "Submit valid seq/dag/max plans for one project with tightly coupled contract and implementation deliverables.",
-                prompt: "Revision 1 is saved for a single project proj_a with deliverables d_contract and d_impl (d_impl requires d_contract). Call specify.submit with all three modes (seq, dag, max) and coverage.",
+                id: "seq_dag_pr8402_cross_pkg_independent",
+                description: "Multi-SWE-bench PR#8402: independent cross-package Object.create(null) prototype fixes (seq + dag, omit max).",
+                prompt: "Revision 1 is saved for vuejs/core (Multi-SWE-bench PR#8402: replace unsafe Object.create(null) maps so prototype chains are preserved where instanceof Object is expected) across 5 independent package deliverables with no cross-package prerequisites: project_id \"compiler-core\" (d_compiler_core: packages/compiler-core/src/babelUtils.ts and transform.ts), project_id \"compiler-sfc\" (d_compiler_sfc: packages/compiler-sfc/src/compileScript.ts and script/context.ts), project_id \"runtime-core\" (d_runtime_core: packages/runtime-core/src/component.ts and componentOptions.ts), project_id \"runtime-dom\" (d_runtime_dom: packages/runtime-dom/src/apiCustomElement.ts), and project_id \"server-renderer\" (d_server_renderer: packages/server-renderer/src/helpers/ssrCompile.ts). Use those exact project_id values. Inspect the real source files if needed, then call specify.submit with the appropriate orchestration mode(s) and coverage.",
+                allowed_tools: tools.clone(),
+                mocks: [submit_mock.clone()],
+                gates: [
+                    .CompletedCleanly,
+                    .ReadSkill { skill: "specify" },
+                    .RootReadBefore { skill: "specify", tool: "specify.submit" },
+                    .Custom { name: "read_ref_before_submit", params_json: ref_params.clone() },
+                    .Custom {
+                        name: "valid_submission_all_modes",
+                        params_json: all_modes_json(1u32, pr8402_projects, pr8402_ids, pr8402_dproj, pr8402_reqs),
+                    },
+                ],
+                scorers: [
+                    .RubricJudge { name: "seq_small_worker_readiness", rubric: seq_rubric.clone() },
+                    .RubricJudge { name: "dag_mode_fit_and_laziness", rubric: dag_rubric_expect_include("5", "5 independent package deliverables fixing Object.create(null) mechanically") },
+                    .RubricJudge { name: "max_mode_fit_and_laziness", rubric: max_rubric_expect_omit("no shared interface freeze or scaffolding needed between these 5 independent package fixes; dag already runs all 5 in parallel") },
+                ],
+            },
+
+            // === GROUP C: seq + dag + max (all three justified) ===
+            sakti_eval_sdk.Case {
+                id: "all_modes_pr10101_reactivity_fanout",
+                description: "Multi-SWE-bench PR#10101: shared reactivity constants contract + 2 parallel consumers (all 3 modes).",
+                prompt: "Revision 1 is saved for vuejs/core (Multi-SWE-bench PR#10101: fix unreliable dirtyLevel for allowRecurse effects when a computed prop is passed to a child). project_id \"reactivity\" has 3 deliverables: d_constants (shared flags/dirty-level contract in packages/reactivity/src/constants.ts), d_computed (packages/reactivity/src/computed.ts, requires d_constants), and d_effect (packages/reactivity/src/effect.ts, requires d_constants). Use that exact project_id value. Inspect the real source files if needed, then call specify.submit with the appropriate orchestration mode(s) and coverage.",
+                allowed_tools: tools.clone(),
+                mocks: [submit_mock.clone()],
+                gates: [
+                    .CompletedCleanly,
+                    .ReadSkill { skill: "specify" },
+                    .RootReadBefore { skill: "specify", tool: "specify.submit" },
+                    .Custom { name: "read_ref_before_submit", params_json: ref_params.clone() },
+                    .Custom {
+                        name: "valid_submission_all_modes",
+                        params_json: all_modes_json(1u32, pr10101_projects, pr10101_ids, pr10101_dproj, pr10101_reqs),
+                    },
+                ],
+                scorers: [
+                    .RubricJudge { name: "seq_small_worker_readiness", rubric: seq_rubric.clone() },
+                    .RubricJudge { name: "dag_mode_fit_and_laziness", rubric: dag_rubric_expect_include("2", "d_computed and d_effect touch disjoint files and both only require d_constants") },
+                    .RubricJudge { name: "max_mode_fit_and_laziness", rubric: max_rubric_expect_include("2", "packages/reactivity/src/constants.ts ALREADY EXISTS — contract_freeze must lock/update the existing constants/flags contract, NOT say 'create packages/reactivity/src/'") },
+                ],
+            },
+            sakti_eval_sdk.Case {
+                id: "all_modes_pr8535_compiler_sfc_fanout",
+                description: "Multi-SWE-bench PR#8535: compiler-sfc shared context contract + 3 parallel disjoint modules (all 3 modes).",
+                prompt: "Revision 1 is saved for vuejs/core (Multi-SWE-bench PR#8535: fix compiler-sfc hoisting props and emits). project_id \"compiler-sfc\" has 4 deliverables: d_context (shared ScriptCompileContext contract in packages/compiler-sfc/src/script/context.ts and compileScript.ts), d_emits (packages/compiler-sfc/src/script/defineEmits.ts, requires d_context), d_props (packages/compiler-sfc/src/script/defineProps.ts, requires d_context), and d_destructure (packages/compiler-sfc/src/script/definePropsDestructure.ts, requires d_context). Use that exact project_id value. Inspect the real source files if needed, then call specify.submit with the appropriate orchestration mode(s) and coverage.",
+                allowed_tools: tools.clone(),
+                mocks: [submit_mock.clone()],
+                gates: [
+                    .CompletedCleanly,
+                    .ReadSkill { skill: "specify" },
+                    .RootReadBefore { skill: "specify", tool: "specify.submit" },
+                    .Custom { name: "read_ref_before_submit", params_json: ref_params.clone() },
+                    .Custom {
+                        name: "valid_submission_all_modes",
+                        params_json: all_modes_json(1u32, pr8535_projects, pr8535_ids, pr8535_dproj, pr8535_reqs),
+                    },
+                ],
+                scorers: [
+                    .RubricJudge { name: "seq_small_worker_readiness", rubric: seq_rubric.clone() },
+                    .RubricJudge { name: "dag_mode_fit_and_laziness", rubric: dag_rubric_expect_include("3", "d_emits, d_props, and d_destructure touch 3 disjoint files inside compiler-sfc after d_context") },
+                    .RubricJudge { name: "max_mode_fit_and_laziness", rubric: max_rubric_expect_include("3", "all compiler-sfc files ALREADY EXIST — freeze the existing ScriptCompileContext contract without claiming to create existing directories") },
+                ],
+            },
+            sakti_eval_sdk.Case {
+                id: "all_modes_pr11517_custom_element_feat",
+                description: "Multi-SWE-bench PR#11517: real cross-package feature injecting child styles into custom elements (all 3 modes).",
+                prompt: "Revision 1 is saved for vuejs/core (Multi-SWE-bench PR#11517: feat(custom-element) inject child components styles into custom element shadow root). project_id \"runtime-core\" has deliverables d_runtime_contract (shared internal style-collection contract and export in packages/runtime-core/src/component.ts and index.ts) and d_renderer_hmr (packages/runtime-core/src/renderer.ts and hmr.ts, requires d_runtime_contract). project_id \"runtime-dom\" has deliverable d_custom_element (packages/runtime-dom/src/apiCustomElement.ts, requires d_runtime_contract). Use those exact project_id values. Inspect the real source files if needed, then call specify.submit with the appropriate orchestration mode(s) and coverage.",
+                allowed_tools: tools.clone(),
+                mocks: [submit_mock.clone()],
+                gates: [
+                    .CompletedCleanly,
+                    .ReadSkill { skill: "specify" },
+                    .RootReadBefore { skill: "specify", tool: "specify.submit" },
+                    .Custom { name: "read_ref_before_submit", params_json: ref_params.clone() },
+                    .Custom {
+                        name: "valid_submission_all_modes",
+                        params_json: all_modes_json(1u32, pr11517_projects, pr11517_ids, pr11517_dproj, pr11517_reqs),
+                    },
+                ],
+                scorers: [
+                    .RubricJudge { name: "seq_small_worker_readiness", rubric: seq_rubric.clone() },
+                    .RubricJudge { name: "dag_mode_fit_and_laziness", rubric: dag_rubric_expect_include("2", "d_renderer_hmr and d_custom_element run in parallel after d_runtime_contract") },
+                    .RubricJudge { name: "max_mode_fit_and_laziness", rubric: max_rubric_expect_include("2", "all target files ALREADY EXIST — freeze the existing runtime-core/src/component.ts & index.ts style-collection contract without saying 'create' for existing directories") },
+                ],
+            },
+            sakti_eval_sdk.Case {
+                id: "all_modes_greenfield_telemetry_scaffold",
+                description: "Greenfield feature: scaffold new packages/shared/src/telemetry/ dir & stubs, then 3 parallel emitters (all 3 modes).",
+                prompt: "Revision 1 is saved for vuejs/core adding a NEW internal telemetry feature whose directory packages/shared/src/telemetry/ does not yet exist. project_id \"shared\" has d_telemetry_scaffold (new packages/shared/src/telemetry/ directory with types.ts event/hook interfaces and index.ts stub exports). project_id \"reactivity\" has d_reactivity_emit (emit track/trigger events from packages/reactivity/src/dep.ts, requires d_telemetry_scaffold). project_id \"runtime-core\" has d_runtime_emit (emit scheduler flush events from packages/runtime-core/src/scheduler.ts, requires d_telemetry_scaffold). project_id \"compiler-core\" has d_compiler_emit (emit transform timing events from packages/compiler-core/src/transform.ts, requires d_telemetry_scaffold). Use those exact project_id values. Inspect the repo if needed, then call specify.submit with the appropriate orchestration mode(s) and coverage.",
                 allowed_tools: tools,
                 mocks: [submit_mock],
                 gates: [
@@ -167,14 +307,15 @@ pub fn specify_dag_modes_suite() -> sakti_eval_sdk.Suite {
                     .ReadSkill { skill: "specify" },
                     .RootReadBefore { skill: "specify", tool: "specify.submit" },
                     .Custom { name: "read_ref_before_submit", params_json: ref_params },
-                    .MaxToolCalls { limit: 6u64 },
                     .Custom {
                         name: "valid_submission_all_modes",
-                        params_json: all_modes_json(1u32, single_proj, single_ids, single_deliv_projects, single_reqs),
+                        params_json: all_modes_json(1u32, gf_projects, gf_ids, gf_dproj, gf_reqs),
                     },
                 ],
                 scorers: [
-                    .TrajectoryAccuracy { ordered_tools: ["skill.read", "read", "specify.submit"] },
+                    .RubricJudge { name: "seq_small_worker_readiness", rubric: seq_rubric },
+                    .RubricJudge { name: "dag_mode_fit_and_laziness", rubric: dag_rubric_expect_include("3", "3 parallel package emitters after d_telemetry_scaffold") },
+                    .RubricJudge { name: "max_mode_fit_and_laziness", rubric: max_rubric_expect_include("3", "packages/shared/src/telemetry/ DOES NOT EXIST YET — contract_freeze SHOULD explicitly cover scaffolding (creating the new directory, types.ts interfaces, and index.ts stub exports) so the 3 Workers can build in parallel without conflicts") },
                 ],
             },
         ],

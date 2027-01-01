@@ -1,0 +1,21 @@
+{
+  "id": "vuejs__core-11517",
+  "source": "ByteDance-Seed/Multi-SWE-bench (ts/vuejs__core_dataset.jsonl)",
+  "repo": "https://github.com/vuejs/core.git",
+  "pr_number": 11517,
+  "pr_title": "feat(custom-element): inject child components styles to custom element shadow root",
+  "base_commit": "b74687c0bbc0083513a1f5da3a2995cfb5f48246",
+  "issue_number": 7941,
+  "issue_title": "Custom elements support child component style tags",
+  "issue_body": "### What problem does this feature solve?\n\nI encountered a scenario: I have a custom element component `A`, which uses another child component `B`, and `B` is a regular component, and in `B` I define a `style that contains `scoped` ` label.\r\n\r\nBut unfortunately the styling of the `B` component doesn't take effect.\r\n(https://stackblitz.com/edit/vitejs-vite-gdj8cq?file=src/bwsy-ce-foo.ce.vue)\r\nUnless I change the names of component A and component B to `*.ce.vue`, and use `defineCustomElement` to process them, and finally need to use `customElements.define` to register them. But in fact, I don't want to turn them all into custom elements. I want to directly reference `B` as a child component of `A` when `A` is a custom element.\n\n### What does the proposed API look like?\n\nWhen the component file name is `*.ce.vue`, if it is used as a child component of a custom element, it does not need to be registered as a custom element again, but can be used directly, and the `style` tag style can take effect",
+  "ground_truth_src_files": [
+    "packages/runtime-core/src/component.ts",
+    "packages/runtime-core/src/hmr.ts",
+    "packages/runtime-core/src/index.ts",
+    "packages/runtime-core/src/renderer.ts",
+    "packages/runtime-dom/src/apiCustomElement.ts"
+  ],
+  "ground_truth_test_files": [
+    "packages/runtime-dom/__tests__/customElement.spec.ts"
+  ]
+}

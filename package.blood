@@ -7,7 +7,7 @@ Package {
             name: "eval_trace"
             source: .Git {
                 url: "https://github.com/sakti-dev/sakti-ade.git"
-                rev: "f8c99371968c82a81879677c9032e2d362e8b057"
+                rev: "bcf4dc1804aa3a5e69a92d7d1aa69bf1c0709ac3"
                 path: "packages/eval-trace"
             }
         }
@@ -15,7 +15,7 @@ Package {
             name: "sakti_eval_sdk"
             source: .Git {
                 url: "https://github.com/sakti-dev/sakti-ade.git"
-                rev: "f8c99371968c82a81879677c9032e2d362e8b057"
+                rev: "bcf4dc1804aa3a5e69a92d7d1aa69bf1c0709ac3"
                 path: "packages/sakti-eval-sdk"
             }
             caps: [.Clock, .Fs, .Stdio, .Random]
