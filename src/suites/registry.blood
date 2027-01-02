@@ -12,6 +12,7 @@ pub fn all_suites() -> Vec<sakti_eval_sdk.Suite> {
         launch_handoffs_suite(),
         verify_external_handoff_suite(),
         skill_routing_suite(),
+        worker_proactivity_suite(),
     ]
 }
 
