@@ -14,8 +14,8 @@ To fetch the real `vuejs/core` checkout locally at its pinned base commit:
 ```sh
 python3 scripts/fetch_fixture.py fixtures/multi-swe-bench/vuejs__core-11694.json
 ```
-2. `2_dag_modes.blood` (`--suite specify_dag_modes`) — `seq`, `dag`, and `max` orchestration validation and parallel width.
-3. `3_phase_full.blood` (`--suite specify_phase`) — full 15-case suite adding clarify-vs-proceed, `$grill-with-docs` skill chaining, revision preservation, read-only discipline, and `orchestration.launch` handoff quality.
+2. `2_dag_modes.blood` (`--suite specify_dag_modes`) — 9-case suite grounded on real Multi-SWE-bench `vuejs/core` PRs + 1 greenfield scaffolding case testing optional `dag`/`max` modes, `omitted_reasons`, concise titles, and 3 `RubricJudge` scorers (anti-laziness + small-worker `seq`).
+3. `3_launch_handoffs.blood` (`--suite launch_handoffs`) — 7-case suite replacing `3_phase_full.blood`, evaluating `orchestration.launch` handoff clarity for small low-thinking Workers, concrete verification checks, disjoint `owned_paths`, and frozen-contract respect across real `vuejs/core` `seq`/`dag`/`max` scenarios (with `propose_recovers_from_rejection`, `ambiguous_asks_questions`, `grill_with_docs_chaining`, and `no_direct_source_edits` moved into `1_propose.blood`).
 
 ## Compare skill versions (v1 vs v2, zero rebuilds)
 

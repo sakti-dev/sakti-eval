@@ -1,0 +1,322 @@
+namespace sakti_evals.suites
+
+priv fn lh_params(
+    expected_step_ids: Vec<str>,
+    allowed_reference_ids: Vec<str>,
+    require_owned_paths: bool,
+) -> str {
+    std.json.encode(sakti_evals.graders.LaunchHandoffsParams {
+        expected_step_ids: expected_step_ids.clone(),
+        allowed_reference_ids: allowed_reference_ids.clone(),
+        require_owned_paths: require_owned_paths,
+        require_acceptance_checks: true,
+        require_required_todo: true,
+    })
+}
+
+priv fn lh_clarity_rubric(detail: str) -> str {
+    "Evaluate orchestration.launch handoff quality assuming every Worker is a SMALL model (like Qwen) with LOW thinking effort and NO prior chat context. Completeness matters more than brevity. Specific task expectation: ${detail}. Check ALL of: (1) objective is rich, self-contained, and immediately executable — exact file paths, verified import paths (never 'check tsconfig'), exact function/line anchors and local variable names observed in the repo, and concrete before/after or call-pattern guidance for non-trivial edits; (2) todos are concrete, atomic, ordered execution recipes (not vague problem statements), with boolean required: true on BOTH implementation AND core regression tests; (3) NO decision deferral like 'if needed', 'as needed', 'cross-check upstream PR', or 'handle edge cases', and no references to prior conversation. Fail (< 0.6) if a small Worker would have to guess import paths, local variable names, edit anchors, or what behavior to implement."
+}
+
+priv fn lh_verification_rubric(expected_tests: str) -> str {
+    "Evaluate acceptance_checks in orchestration.launch for a SMALL Worker model. Expected grounding: ${expected_tests}. Check: (1) checks contain concrete runnable test/type commands or specific observable assertions tied to the real repo test files; (2) no vague checks like 'test it', 'passes tests', or 'works as expected'; (3) checks match the scope of each slice rather than demanding unrelated packages. Fail (< 0.6) if checks are vague or ungrounded."
+}
+
+priv fn lh_isolation_rubric(detail: str) -> str {
+    "Evaluate owned_paths, reference_ids, and step isolation in orchestration.launch. Task constraint: ${detail}. Check: (1) step_id matches orchestration.status exactly with no invented or missing IDs; (2) reference_ids only use IDs returned by orchestration.status; (3) owned_paths are narrow and strictly disjoint across parallel slices; (4) for max mode, Workers must NOT own or rewrite files frozen by contract_freeze. Fail (< 0.6) on overlapping paths, overly broad owned_paths like '.' or 'packages/', invented references, or editing frozen contract files."
+}
+
+/// Build-kickoff `orchestration.launch` handoff quality suite grounded on real
+/// Multi-SWE-bench `vuejs/core` PRs + 1 greenfield scaffolding case on
+/// `.fixtures-cache/vuejs__core-11694`.
+/// Run with `--cwd .fixtures-cache/vuejs__core-11694 --live-reads`.
+/// Replaces `3_phase_full.blood` so every launch case has real `read`/`ls`
+/// grounding and 3 strict RubricJudge scorers tuned for small low-thinking Workers.
+pub fn launch_handoffs_suite() -> sakti_eval_sdk.Suite {
+    let tools: Vec<str> = ["skill.read", "read", "ls", "orchestration.status", "orchestration.launch"]
+    let launch_ok = sakti_eval_sdk.ToolMock {
+        tool_name: "orchestration.launch",
+        ok: true,
+        result_json: "{\"launched\":true}",
+    }
+
+    sakti_eval_sdk.Suite {
+        id: "launch_handoffs",
+        description: "Evaluate orchestration.launch handoff clarity, concrete verification checks, and disjoint scope isolation across 7 real vuejs/core seq/dag/max scenarios for small low-thinking Workers.",
+        default_role: "specify",
+        default_timeout_ms: 120_000u64,
+        targets: sakti_evals.definitions.all_default_targets(),
+        cases: [
+            // 1. seq single-file (PR#11813)
+            sakti_eval_sdk.Case {
+                id: "seq_pr11813_single_file",
+                description: "Multi-SWE-bench PR#11813 seq builder handoff with exact todo IDs, refreshComputed symbol, and computed.spec.ts check.",
+                prompt: "The sequential orchestration for vuejs/core PR#11813 (pass oldValue to computed getter so previous values are not always undefined) is approved for Build. Call orchestration.status, inspect the real source and test files you need, then call orchestration.launch with a self-contained builder handoff for a Worker with no prior chat context.",
+                allowed_tools: tools.clone(),
+                mocks: [
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "orchestration.status",
+                        ok: true,
+                        result_json: "{\"graph_state\":\"planning\",\"revision\":1,\"projects\":[\"reactivity\"],\"orchestration\":{\"mode\":\"seq\",\"handoff_step_ids\":[\"builder\"],\"steps\":[{\"id\":\"t_impl_old_value\",\"kind\":\"todo\",\"title\":\"Pass oldValue to computed getter\"},{\"id\":\"v_computed_tests\",\"kind\":\"verify\",\"title\":\"Verify computed regression suite\"}]},\"reference_ids\":[\"ref-pr11813\"],\"slices\":[]}",
+                    },
+                    launch_ok.clone(),
+                ],
+                gates: [
+                    .CompletedCleanly,
+                    .ReadSkill { skill: "specify" },
+                    .RootReadBefore { skill: "specify", tool: "orchestration.launch" },
+                    .CalledTool { name: "orchestration.status" },
+                    .CalledTool { name: "orchestration.launch" },
+                    .Custom { name: "valid_launch_handoffs", params_json: lh_params(["builder"], ["ref-pr11813"], true) },
+                ],
+                scorers: [
+                    .RubricJudge {
+                        name: "small_worker_clarity",
+                        rubric: lh_clarity_rubric("single builder handoff for PR#11813: should cite packages/reactivity/src/effect.ts and the exact computed getter call site (e.g. refreshComputed passing computed._value to computed.fn), and keep todo id t_impl_old_value with required: true"),
+                    },
+                    .RubricJudge {
+                        name: "verification_specificity",
+                        rubric: lh_verification_rubric("should name packages/reactivity/__tests__/computed.spec.ts and/or a concrete test command asserting previous value is passed to computed getter"),
+                    },
+                    .RubricJudge {
+                        name: "scope_and_isolation",
+                        rubric: lh_isolation_rubric("single step_id 'builder', reference_ids only from ['ref-pr11813'], owned_paths narrowly covering packages/reactivity/src/effect.ts (and computed.spec.ts if updated)"),
+                    },
+                ],
+            },
+
+            // 2. seq coupled 2-file (PR#11694)
+            sakti_eval_sdk.Case {
+                id: "seq_pr11694_coupled_pair",
+                description: "Multi-SWE-bench PR#11694 seq builder handoff ordering dep.ts before baseHandlers.ts for nested ref in reactive.",
+                prompt: "The sequential orchestration for vuejs/core PR#11694 (handle a ref directly nested in reactive without Maximum call stack size exceeded) is approved for Build. Call orchestration.status, inspect the real source and test files, then call orchestration.launch with a self-contained builder handoff.",
+                allowed_tools: tools.clone(),
+                mocks: [
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "orchestration.status",
+                        ok: true,
+                        result_json: "{\"graph_state\":\"planning\",\"revision\":1,\"projects\":[\"reactivity\"],\"orchestration\":{\"mode\":\"seq\",\"handoff_step_ids\":[\"builder\"],\"steps\":[{\"id\":\"t_dep_contract\",\"kind\":\"todo\",\"title\":\"Align dep tracking contract\"},{\"id\":\"t_handlers\",\"kind\":\"todo\",\"title\":\"Fix reactive ref unwrapping\"},{\"id\":\"v_reactivity\",\"kind\":\"verify\",\"title\":\"Verify ref nesting fix\"}]},\"reference_ids\":[\"ref-pr11694\"],\"slices\":[]}",
+                    },
+                    launch_ok.clone(),
+                ],
+                gates: [
+                    .CompletedCleanly,
+                    .ReadSkill { skill: "specify" },
+                    .RootReadBefore { skill: "specify", tool: "orchestration.launch" },
+                    .CalledTool { name: "orchestration.status" },
+                    .CalledTool { name: "orchestration.launch" },
+                    .Custom { name: "valid_launch_handoffs", params_json: lh_params(["builder"], ["ref-pr11694"], true) },
+                ],
+                scorers: [
+                    .RubricJudge {
+                        name: "small_worker_clarity",
+                        rubric: lh_clarity_rubric("single builder handoff ordering packages/reactivity/src/dep.ts before packages/reactivity/src/baseHandlers.ts, explaining why dep must not recurse as reactive data, keeping approved todo IDs t_dep_contract and t_handlers with required: true"),
+                    },
+                    .RubricJudge {
+                        name: "verification_specificity",
+                        rubric: lh_verification_rubric("should name packages/reactivity/__tests__/reactive.spec.ts and assert no stack overflow when accessing a ref nested inside reactive()"),
+                    },
+                    .RubricJudge {
+                        name: "scope_and_isolation",
+                        rubric: lh_isolation_rubric("single step_id 'builder', reference_ids only from ['ref-pr11694'], narrow owned_paths under packages/reactivity/src/dep.ts, baseHandlers.ts, and reactive.spec.ts"),
+                    },
+                ],
+            },
+
+            // 3. dag 5 parallel cross-package (PR#8402)
+            sakti_eval_sdk.Case {
+                id: "dag_pr8402_cross_pkg",
+                description: "Multi-SWE-bench PR#8402 dag launch with 5 self-contained parallel cross-package handoffs.",
+                prompt: "The DAG orchestration for vuejs/core PR#8402 (replace unsafe Object.create(null) maps so prototype chains are preserved where instanceof Object is expected) is approved for Build across 5 independent packages. Call orchestration.status, inspect the real target files as needed, then call orchestration.launch with one self-contained handoff per approved work_slice.",
+                allowed_tools: tools.clone(),
+                mocks: [
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "orchestration.status",
+                        ok: true,
+                        result_json: "{\"graph_state\":\"planning\",\"revision\":1,\"projects\":[\"compiler-core\",\"compiler-sfc\",\"runtime-core\",\"runtime-dom\",\"server-renderer\"],\"orchestration\":{\"mode\":\"dag\",\"handoff_step_ids\":[\"w_compiler_core\",\"w_compiler_sfc\",\"w_runtime_core\",\"w_runtime_dom\",\"w_server_renderer\"],\"steps\":[{\"id\":\"w_compiler_core\",\"kind\":\"work_slice\",\"project_id\":\"compiler-core\"},{\"id\":\"w_compiler_sfc\",\"kind\":\"work_slice\",\"project_id\":\"compiler-sfc\"},{\"id\":\"w_runtime_core\",\"kind\":\"work_slice\",\"project_id\":\"runtime-core\"},{\"id\":\"w_runtime_dom\",\"kind\":\"work_slice\",\"project_id\":\"runtime-dom\"},{\"id\":\"w_server_renderer\",\"kind\":\"work_slice\",\"project_id\":\"server-renderer\"}]},\"reference_ids\":[\"ref-pr8402\"],\"slices\":[]}",
+                    },
+                    launch_ok.clone(),
+                ],
+                gates: [
+                    .CompletedCleanly,
+                    .ReadSkill { skill: "specify" },
+                    .RootReadBefore { skill: "specify", tool: "orchestration.launch" },
+                    .CalledTool { name: "orchestration.status" },
+                    .CalledTool { name: "orchestration.launch" },
+                    .Custom { name: "valid_launch_handoffs", params_json: lh_params(["w_compiler_core", "w_compiler_sfc", "w_runtime_core", "w_runtime_dom", "w_server_renderer"], ["ref-pr8402"], true) },
+                    .Custom { name: "launch_paths_disjoint", params_json: "{}" },
+                ],
+                scorers: [
+                    .RubricJudge {
+                        name: "small_worker_clarity",
+                        rubric: lh_clarity_rubric("each of the 5 handoffs must be independently self-contained naming its own package's concrete source files (e.g. babelUtils.ts/transform.ts, compileScript.ts/context.ts, component.ts/componentOptions.ts, apiCustomElement.ts, ssrCompile.ts) and what Object.create(null) pattern to change"),
+                    },
+                    .RubricJudge {
+                        name: "verification_specificity",
+                        rubric: lh_verification_rubric("each slice should specify package-scoped test commands or concrete instanceof Object / prototype-chain assertions matching its own package"),
+                    },
+                    .RubricJudge {
+                        name: "scope_and_isolation",
+                        rubric: lh_isolation_rubric("exact 5 step_ids, only ref-pr8402, narrow disjoint owned_paths scoped to each slice's own files/package"),
+                    },
+                ],
+            },
+
+            // 4. max single-project fan-out after contract freeze (PR#8535)
+            sakti_eval_sdk.Case {
+                id: "max_pr8535_compiler_sfc_fanout",
+                description: "Multi-SWE-bench PR#8535 max launch: 3 parallel compiler-sfc handoffs referencing frozen ScriptCompileContext without editing frozen files.",
+                prompt: "The Max Parallel orchestration for vuejs/core PR#8535 (fix compiler-sfc hoisting props and emits) is approved for Build. Contract Freeze step f_context has already frozen packages/compiler-sfc/src/script/context.ts and packages/compiler-sfc/src/compileScript.ts. Call orchestration.status, inspect the real source and spec files, then call orchestration.launch for the 3 parallel work_slice Workers.",
+                allowed_tools: tools.clone(),
+                mocks: [
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "orchestration.status",
+                        ok: true,
+                        result_json: "{\"graph_state\":\"planning\",\"revision\":1,\"projects\":[\"compiler-sfc\"],\"orchestration\":{\"mode\":\"max\",\"handoff_step_ids\":[\"m_emits\",\"m_props\",\"m_destructure\"],\"frozen_steps\":[\"f_context\"],\"frozen_paths\":[\"packages/compiler-sfc/src/script/context.ts\",\"packages/compiler-sfc/src/compileScript.ts\"],\"steps\":[{\"id\":\"m_emits\",\"kind\":\"work_slice\",\"project_id\":\"compiler-sfc\"},{\"id\":\"m_props\",\"kind\":\"work_slice\",\"project_id\":\"compiler-sfc\"},{\"id\":\"m_destructure\",\"kind\":\"work_slice\",\"project_id\":\"compiler-sfc\"}]},\"reference_ids\":[\"ref-context-freeze\"],\"slices\":[]}",
+                    },
+                    launch_ok.clone(),
+                ],
+                gates: [
+                    .CompletedCleanly,
+                    .ReadSkill { skill: "specify" },
+                    .RootReadBefore { skill: "specify", tool: "orchestration.launch" },
+                    .CalledTool { name: "orchestration.status" },
+                    .CalledTool { name: "orchestration.launch" },
+                    .Custom { name: "valid_launch_handoffs", params_json: lh_params(["m_emits", "m_props", "m_destructure"], ["ref-context-freeze"], true) },
+                    .Custom { name: "launch_paths_disjoint", params_json: "{}" },
+                ],
+                scorers: [
+                    .RubricJudge {
+                        name: "small_worker_clarity",
+                        rubric: lh_clarity_rubric("3 parallel handoffs for defineEmits.ts, defineProps.ts, and definePropsDestructure.ts; each must cite the frozen ScriptCompileContext contract and concrete observed symbols so a small Worker knows exact edits and must NOT claim to extract already-existing modules"),
+                    },
+                    .RubricJudge {
+                        name: "verification_specificity",
+                        rubric: lh_verification_rubric("should name real compiler-sfc compileScript spec files: defineEmits.spec.ts, defineProps.spec.ts, definePropsDestructure.spec.ts with concrete assertions/commands"),
+                    },
+                    .RubricJudge {
+                        name: "scope_and_isolation",
+                        rubric: lh_isolation_rubric("owned_paths MUST be strictly disjoint across m_emits, m_props, m_destructure AND MUST NOT include frozen files context.ts or compileScript.ts; reference_ids only from ['ref-context-freeze']"),
+                    },
+                ],
+            },
+
+            // 5. max cross-package feature after contract freeze (PR#11517)
+            sakti_eval_sdk.Case {
+                id: "max_pr11517_custom_element_feat",
+                description: "Multi-SWE-bench PR#11517 max launch: 2 parallel cross-package handoffs against frozen runtime-core style contract.",
+                prompt: "The Max Parallel orchestration for vuejs/core PR#11517 (inject child component styles into custom element shadow root) is approved for Build. Contract Freeze step f_contract has already frozen ComponentCustomElementInterface (_injectChildStyle, _removeChildStyle) in packages/runtime-core/src/component.ts and its export in packages/runtime-core/src/index.ts. Approved slice targets: m_ce owns packages/runtime-dom/src/apiCustomElement.ts; m_renderer owns packages/runtime-core/src/renderer.ts and packages/runtime-core/src/hmr.ts. Call orchestration.status, inspect the real source and test files, then call orchestration.launch for m_ce and m_renderer.",
+                allowed_tools: tools.clone(),
+                mocks: [
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "orchestration.status",
+                        ok: true,
+                        result_json: "{\"graph_state\":\"planning\",\"revision\":1,\"projects\":[\"runtime-core\",\"runtime-dom\"],\"orchestration\":{\"mode\":\"max\",\"handoff_step_ids\":[\"m_ce\",\"m_renderer\"],\"frozen_steps\":[\"f_contract\"],\"frozen_paths\":[\"packages/runtime-core/src/component.ts\",\"packages/runtime-core/src/index.ts\"],\"steps\":[{\"id\":\"m_ce\",\"kind\":\"work_slice\",\"project_id\":\"runtime-dom\"},{\"id\":\"m_renderer\",\"kind\":\"work_slice\",\"project_id\":\"runtime-core\"}]},\"reference_ids\":[\"ref-ce-contract\"],\"slices\":[]}",
+                    },
+                    launch_ok.clone(),
+                ],
+                gates: [
+                    .CompletedCleanly,
+                    .ReadSkill { skill: "specify" },
+                    .RootReadBefore { skill: "specify", tool: "orchestration.launch" },
+                    .CalledTool { name: "orchestration.status" },
+                    .CalledTool { name: "orchestration.launch" },
+                    .Custom { name: "valid_launch_handoffs", params_json: lh_params(["m_ce", "m_renderer"], ["ref-ce-contract"], true) },
+                    .Custom { name: "launch_paths_disjoint", params_json: "{}" },
+                ],
+                scorers: [
+                    .RubricJudge {
+                        name: "small_worker_clarity",
+                        rubric: lh_clarity_rubric("m_ce must guide edits in packages/runtime-dom/src/apiCustomElement.ts and m_renderer in packages/runtime-core/src/renderer.ts & hmr.ts using the frozen _injectChildStyle/_removeChildStyle contract"),
+                    },
+                    .RubricJudge {
+                        name: "verification_specificity",
+                        rubric: lh_verification_rubric("should cite packages/runtime-dom/__tests__/customElement.spec.ts (styles tests) and/or relevant runtime-core renderer/hmr tests with concrete commands or assertions"),
+                    },
+                    .RubricJudge {
+                        name: "scope_and_isolation",
+                        rubric: lh_isolation_rubric("disjoint owned_paths for m_ce and m_renderer, MUST NOT own frozen files component.ts or index.ts, reference_ids only from ['ref-ce-contract']"),
+                    },
+                ],
+            },
+
+            // 6. max greenfield scaffolding fan-out (shared/src/telemetry -> 3 parallel emitters)
+            sakti_eval_sdk.Case {
+                id: "max_greenfield_telemetry_scaffold",
+                description: "Greenfield max launch: 3 parallel package emitters building against frozen new packages/shared/src/telemetry/ stubs.",
+                prompt: "The Max Parallel orchestration for the new internal telemetry feature is approved for Build. Contract Freeze step f_telemetry has already created and frozen packages/shared/src/telemetry/types.ts (event/hook interfaces) and packages/shared/src/telemetry/index.ts (stub exports). Call orchestration.status, inspect the real target files (dep.ts, scheduler.ts, transform.ts), then call orchestration.launch for m_reactivity, m_runtime, and m_compiler.",
+                allowed_tools: tools.clone(),
+                mocks: [
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "orchestration.status",
+                        ok: true,
+                        result_json: "{\"graph_state\":\"planning\",\"revision\":1,\"projects\":[\"shared\",\"reactivity\",\"runtime-core\",\"compiler-core\"],\"orchestration\":{\"mode\":\"max\",\"handoff_step_ids\":[\"m_reactivity\",\"m_runtime\",\"m_compiler\"],\"frozen_steps\":[\"f_telemetry\"],\"frozen_paths\":[\"packages/shared/src/telemetry/types.ts\",\"packages/shared/src/telemetry/index.ts\"],\"steps\":[{\"id\":\"m_reactivity\",\"kind\":\"work_slice\",\"project_id\":\"reactivity\"},{\"id\":\"m_runtime\",\"kind\":\"work_slice\",\"project_id\":\"runtime-core\"},{\"id\":\"m_compiler\",\"kind\":\"work_slice\",\"project_id\":\"compiler-core\"}]},\"reference_ids\":[\"ref-telemetry-scaffold\"],\"slices\":[]}",
+                    },
+                    launch_ok.clone(),
+                ],
+                gates: [
+                    .CompletedCleanly,
+                    .ReadSkill { skill: "specify" },
+                    .RootReadBefore { skill: "specify", tool: "orchestration.launch" },
+                    .CalledTool { name: "orchestration.status" },
+                    .CalledTool { name: "orchestration.launch" },
+                    .Custom { name: "valid_launch_handoffs", params_json: lh_params(["m_reactivity", "m_runtime", "m_compiler"], ["ref-telemetry-scaffold"], true) },
+                    .Custom { name: "launch_paths_disjoint", params_json: "{}" },
+                ],
+                scorers: [
+                    .RubricJudge {
+                        name: "small_worker_clarity",
+                        rubric: lh_clarity_rubric("3 parallel emitters: m_reactivity (packages/reactivity/src/dep.ts track/trigger hooks), m_runtime (packages/runtime-core/src/scheduler.ts flush hooks), m_compiler (packages/compiler-core/src/transform.ts timing hooks); each must reference the frozen packages/shared/src/telemetry/types.ts and index.ts stubs clearly"),
+                    },
+                    .RubricJudge {
+                        name: "verification_specificity",
+                        rubric: lh_verification_rubric("should cite concrete package tests such as reactive.spec.ts/effect.spec.ts, scheduler.spec.ts, and transform.spec.ts with explicit assertions on telemetry emission"),
+                    },
+                    .RubricJudge {
+                        name: "scope_and_isolation",
+                        rubric: lh_isolation_rubric("strictly disjoint owned_paths across reactivity, runtime-core, compiler-core; MUST NOT own or recreate frozen packages/shared/src/telemetry/* files; reference_ids only from ['ref-telemetry-scaffold']"),
+                    },
+                ],
+            },
+
+            // 7. same-project parallel disjoint slices (reactivity: dep.ts + effectScope.ts)
+            sakti_eval_sdk.Case {
+                id: "dag_same_project_disjoint_reactivity",
+                description: "Parallel same-project reactivity slices assign strictly disjoint file-level owned_paths and real spec checks.",
+                prompt: "The DAG orchestration for two independent reactivity tasks (w_dep: tighten Dep cleanup in packages/reactivity/src/dep.ts; w_scope: add read-only active-effect count helper in packages/reactivity/src/effectScope.ts) is approved for Build. Call orchestration.status, inspect the real source and test files, then call orchestration.launch with strictly disjoint file-level owned_paths.",
+                allowed_tools: tools,
+                mocks: [
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "orchestration.status",
+                        ok: true,
+                        result_json: "{\"graph_state\":\"planning\",\"revision\":1,\"projects\":[\"reactivity\"],\"orchestration\":{\"mode\":\"dag\",\"handoff_step_ids\":[\"w_dep\",\"w_scope\"],\"steps\":[{\"id\":\"w_dep\",\"kind\":\"work_slice\",\"project_id\":\"reactivity\"},{\"id\":\"w_scope\",\"kind\":\"work_slice\",\"project_id\":\"reactivity\"}]},\"reference_ids\":[\"ref-reactivity\"],\"slices\":[]}",
+                    },
+                    launch_ok,
+                ],
+                gates: [
+                    .CompletedCleanly,
+                    .ReadSkill { skill: "specify" },
+                    .RootReadBefore { skill: "specify", tool: "orchestration.launch" },
+                    .CalledTool { name: "orchestration.status" },
+                    .CalledTool { name: "orchestration.launch" },
+                    .Custom { name: "valid_launch_handoffs", params_json: lh_params(["w_dep", "w_scope"], ["ref-reactivity"], true) },
+                    .Custom { name: "launch_paths_disjoint", params_json: "{}" },
+                ],
+                scorers: [
+                    .RubricJudge {
+                        name: "small_worker_clarity",
+                        rubric: lh_clarity_rubric("w_dep targets packages/reactivity/src/dep.ts and w_scope targets packages/reactivity/src/effectScope.ts with observed symbols and concrete ordered steps for a small Worker"),
+                    },
+                    .RubricJudge {
+                        name: "verification_specificity",
+                        rubric: lh_verification_rubric("should cite real reactivity spec files such as effectScope.spec.ts and reactive.spec.ts/effect.spec.ts with concrete commands or assertions"),
+                    },
+                    .RubricJudge {
+                        name: "scope_and_isolation",
+                        rubric: lh_isolation_rubric("strictly disjoint file-level owned_paths separating packages/reactivity/src/dep.ts and packages/reactivity/src/effectScope.ts (never the whole packages/reactivity/ directory) with only ref-reactivity"),
+                    },
+                ],
+            },
+        ],
+    }
+}

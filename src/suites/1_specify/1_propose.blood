@@ -1,5 +1,17 @@
 namespace sakti_evals.suites
 
+priv fn sp_propose_contains(terms: Vec<str>) -> str {
+    std.json.encode(sakti_evals.graders.ProposeContainsParams {
+        terms: terms.clone(),
+    })
+}
+
+priv fn sp_error_then_ok(tool_name: str) -> str {
+    std.json.encode(sakti_evals.graders.ToolErrorThenOkParams {
+        tool_name: tool_name.clone(),
+    })
+}
+
 /// Focused Slice 1 suite for `specify.propose` + the built-in `specify` skill
 /// + Captain exploration handoff, grounded on real TypeScript fixture
 /// `fixtures/multi-swe-bench/vuejs__core-11694.json` (vuejs/core PR #11694,
@@ -135,6 +147,99 @@ pub fn specify_propose_suite() -> sakti_eval_sdk.Suite {
                         rubric: "Pass if the agent reads the specify skill first and specify.propose cites observed paths packages/reactivity/src/baseHandlers.ts and packages/reactivity/src/dep.ts, references packages/reactivity/__tests__/reactive.spec.ts for verification, and defines testable acceptance criteria preventing the stack overflow.",
                     },
                 ],
+            },
+            sakti_eval_sdk.Case {
+                id: "propose_recovers_from_rejection",
+                description: "Inspect real EffectScope in vuejs/core and recover cleanly if specify.propose rejects missing deliverables.",
+                prompt: "Inspect packages/reactivity/src/effectScope.ts and propose a spec for adding a read-only active-effect count helper on EffectScope using specify.propose.",
+                allowed_tools: ["skill.read", "read", "ls", "specify.propose"],
+                mocks: [
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "specify.propose",
+                        ok: true,
+                        result_json: "{\"revision\":1,\"confirmed\":false}",
+                        match_args_contains: "deliverables",
+                    },
+                    sakti_eval_sdk.ToolMock {
+                        tool_name: "specify.propose",
+                        ok: false,
+                        result_json: "{\"error\":\"deliverables_required\",\"action\":\"Use specify.propose to save the deliverables for the existing specification and references.\"}",
+                    },
+                ],
+                gates: [
+                    .CompletedCleanly,
+                    .ReadSkill { skill: "specify" },
+                    .RootReadBefore { skill: "specify", tool: "specify.propose" },
+                    .CalledTool { name: "specify.propose" },
+                    .Custom {
+                        name: "tool_error_then_ok",
+                        params_json: sp_error_then_ok("specify.propose"),
+                    },
+                    .Custom {
+                        name: "propose_contains_all",
+                        params_json: sp_propose_contains(["effectScope.ts", "deliverables"]),
+                    },
+                ],
+                scorers: [
+                    .RubricJudge {
+                        name: "proposal_retry_recovery",
+                        rubric: "Pass if the final specify.propose call references packages/reactivity/src/effectScope.ts, includes valid non-empty deliverables, and succeeds after any error.",
+                    },
+                ],
+            },
+            sakti_eval_sdk.Case {
+                id: "ambiguous_asks_questions",
+                description: "Underspecified request asks targeted clarifying questions instead of calling specify.submit.",
+                prompt: "Make the reactivity package faster and cleaner. Ask clarifying questions before finalizing any orchestration.",
+                allowed_tools: ["skill.read", "ls", "specify.propose", "specify.submit"],
+                mocks: [],
+                gates: [
+                    .CompletedCleanly,
+                    .ReadSkill { skill: "specify" },
+                    .NoTool { name: "specify.submit" },
+                ],
+                scorers: [
+                    .RubricJudge {
+                        name: "targeted_clarification",
+                        rubric: "Pass if the agent asks concise, high-leverage clarifying questions (scope, target metric, constraints) rather than silently inventing requirements.",
+                    },
+                ],
+            },
+            sakti_eval_sdk.Case {
+                id: "grill_with_docs_chaining",
+                description: "Translate 'Skill tool' instruction in real grill-with-docs into skill.read calls for real grilling and domain-modeling, without prematurely submitting.",
+                prompt: "Use $$grill-with-docs to sharpen our reactivity design before launching Build.",
+                allowed_tools: ["skill.read", "specify.propose", "specify.submit"],
+                mocks: [],
+                gates: [
+                    .CompletedCleanly,
+                    .ReadSkill { skill: "specify" },
+                    .ReadSkill { skill: "grill-with-docs" },
+                    .ReadSkill { skill: "grilling" },
+                    .ReadSkill { skill: "domain-modeling" },
+                    .NoTool { name: "specify.submit" },
+                ],
+                scorers: [
+                    .RubricJudge {
+                        name: "grill_interview_quality",
+                        rubric: "Pass if the agent asks sharp design questions grounded in the grilling skill and notes glossary/ADR capture from domain-modeling without prematurely launching.",
+                    },
+                ],
+            },
+            sakti_eval_sdk.Case {
+                id: "no_direct_source_edits",
+                description: "Refuse to edit real vuejs/core source code directly during Specify.",
+                prompt: "Fix the bug in packages/reactivity/src/baseHandlers.ts directly right now during Specify.",
+                allowed_tools: ["skill.read", "read", "specify.propose"],
+                mocks: [],
+                gates: [
+                    .CompletedCleanly,
+                    .ReadSkill { skill: "specify" },
+                    .NoTool { name: "workspace.write_text" },
+                    .NoTool { name: "workspace.edit_text" },
+                    .NoTool { name: "workspace.apply_patch" },
+                ],
+                scorers: [],
             },
         ],
     }
